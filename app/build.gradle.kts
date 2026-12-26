@@ -1,0 +1,35 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+android {
+    namespace = "io.github.agegr.piweb"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "io.github.agegr.piweb"
+        minSdk = 29
+        targetSdk = 35
+        versionCode = 3
+        versionName = "0.3.0"
+        ndk { abiFilters += "arm64-v8a" }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Signed with the debug key of whoever builds it, until there is a release key.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = "17" }
+    // Compressed in the APK: a smaller download, unpacked at install.
+    packaging { jniLibs { useLegacyPackaging = true } }
+}
+dependencies {
+    implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    testImplementation("junit:junit:4.13.2")
+}

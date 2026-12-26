@@ -1,0 +1,38 @@
+# Pi Web 安卓版
+
+[English](README.md)
+
+在任何网络下，用安卓手机打开家里的 [Pi Web](https://github.com/agegr/pi-web)。扫一次码就行，不用注册账号、不占用 VPN，也不用配置 HTTPS。
+
+> **早期版本。** 目前还没有正式发布，并且需要带有**手机远程访问**的 Pi Web 桌面版（[agegr/pi-web#2361](https://github.com/agegr/pi-web/pull/2361)）。
+
+## 使用
+
+1. 在 Mac 或 Windows 电脑上，打开 Pi Web 的菜单，选择**连接手机…**。
+2. 在这个应用里选择**扫描二维码**。
+
+应用会自动连接、登录并显示 Pi Web。界面来自电脑，所以平时只需要更新电脑上的 Pi Web。
+
+需要安卓 10 或以上的 64 位 ARM 手机。
+
+## 工作方式
+
+- 应用内置 [EasyTier](https://github.com/EasyTier/EasyTier)，让手机和电脑直接连接并加密。它不占用 VPN，其他 VPN 应用可以照常使用。
+- Pi Web 出现在手机自己的 `http://127.0.0.1:<端口>`，由应用里的 WebView 显示。
+- 二维码里有内网密钥和一个只能用一次的登录码。密码不会离开电脑。
+- 电脑断开时，应用会提示，并自动重连。
+
+有些网络之间无法直接连接，这时应用会连不上。目前还没有通知功能。
+
+## 构建
+
+```bash
+scripts/build-native.sh   # 编译 EasyTier 的库，只需一次
+./gradlew assembleRelease
+```
+
+第一步需要 [rustup](https://rustup.rs)、`cargo install cargo-ndk`、`protoc`，以及放在 `ANDROID_NDK_HOME` 的 Android NDK 26.0.10792818；第二步需要 JDK 17 或以上和 Android SDK。完整步骤见[工作流](.github/workflows/ci.yml)。
+
+## 许可证
+
+[MIT](LICENSE)。EasyTier 使用 [LGPL v3](app/src/main/assets/licenses/EasyTier-LICENSE.txt)，见[说明](app/src/main/assets/licenses/NOTICE.txt)。

@@ -1,0 +1,38 @@
+# Pi Web for Android
+
+[简体中文](README.zh-CN.md)
+
+Opens [Pi Web](https://github.com/agegr/pi-web) at home from an Android phone, on any network. Scan a code once; no account, no VPN, no HTTPS setup.
+
+> **Early version.** There is no release yet, and it needs a desktop app of Pi Web with **Phone Access from Anywhere** ([agegr/pi-web#2361](https://github.com/agegr/pi-web/pull/2361)).
+
+## Use
+
+1. In Pi Web's menu on the Mac or Windows PC, choose **Connect a Phone…**.
+2. In this app, choose **Scan Code**.
+
+The app connects, signs in and shows Pi Web. The pages come from the computer, so updating Pi Web there is enough.
+
+It needs Android 10 or later on a 64-bit ARM phone.
+
+## How it works
+
+- [EasyTier](https://github.com/EasyTier/EasyTier) runs inside the app and connects the phone directly to the computer, encrypted. It uses no VPN slot, so other VPN apps stay connected.
+- Pi Web appears at `http://127.0.0.1:<port>` on the phone, in a WebView.
+- The code holds the network's key and a login code that works once. The password never leaves the computer.
+- When the computer goes away, the app says so and reconnects by itself.
+
+Some pairs of networks allow no direct connection; the app then cannot connect. There are no notifications yet.
+
+## Build
+
+```bash
+scripts/build-native.sh   # EasyTier's library, once
+./gradlew assembleRelease
+```
+
+The first needs [rustup](https://rustup.rs), `cargo install cargo-ndk`, `protoc`, and Android NDK 26.0.10792818 in `ANDROID_NDK_HOME`; the second JDK 17 or later and the Android SDK. [The workflow](.github/workflows/ci.yml) shows every step.
+
+## License
+
+[MIT](LICENSE). EasyTier is under the [LGPL v3](app/src/main/assets/licenses/EasyTier-LICENSE.txt), see [the notice](app/src/main/assets/licenses/NOTICE.txt).

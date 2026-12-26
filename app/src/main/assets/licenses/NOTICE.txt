@@ -1,0 +1,11 @@
+libeasytier_android_jni.so in this app is built from EasyTier's own source,
+unmodified, licensed under the GNU Lesser General Public License v3
+(EasyTier-LICENSE.txt, which builds on GPL-3.0.txt). EasyTierJNI.kt, which
+calls it, is EasyTier's too, under the same license. You may build the app
+with another version of EasyTier: scripts/build-native.sh in
+https://github.com/agegr/pi-web-android makes the library.
+
+Source code: https://github.com/EasyTier/EasyTier, tag v2.7.2
+
+The scanner is ZXing Android Embedded (Apache License 2.0):
+https://github.com/journeyapps/zxing-android-embedded

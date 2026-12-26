@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NDK: 26.0.10792818
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      # Takes most of the time and changes only with EasyTier's version.
+      - uses: actions/cache@v6
+        id: native
+        with:
+          path: app/src/main/jniLibs
+          key: native-${{ hashFiles('scripts/build-native.sh') }}
+      - name: Build EasyTier
+        if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y protobuf-compiler
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" > /dev/null
+          cargo install cargo-ndk --version 4.1.2 --locked
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK" scripts/build-native.sh
+
+      - run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pi-web-android
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error

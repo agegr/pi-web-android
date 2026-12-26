@@ -46,8 +46,8 @@ class PairingTest {
 
     @Test fun aCodeScannedAgainReplacesItsComputer() {
         fun computer(id: String, port: Int = 30141) = Pairing.parse(code.replace("0123456789ab\"", "$id\"").replace("30141", "$port"))!!
-        val list = emptyList<Pairing>().used(computer("000000000001")).used(computer("000000000002"))
-        assertEquals(listOf("000000000002", "000000000001"), list.map { it.id })
-        assertEquals(listOf(30200, 30141), list.used(computer("000000000001", 30200)).map { it.port })
+        val list = emptyList<Pairing>().with(computer("000000000001")).with(computer("000000000002"))
+        assertEquals(listOf("000000000001", "000000000002"), list.map { it.id })
+        assertEquals(listOf(30200, 30141), list.with(computer("000000000001", 30200)).map { it.port })
     }
 }

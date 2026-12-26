@@ -4,19 +4,17 @@
     <string name="scan">扫描二维码</string>
     <string name="scan_prompt">扫描电脑上的二维码</string>
     <string name="bad_code">这不是 Pi Web 的二维码。</string>
-    <string name="connecting">正在连接“%s”…</string>
+    <string name="connecting">正在连接…</string>
     <string name="no_node">无法连接网络或节点。</string>
-    <string name="no_computer">电脑没有响应。请确认电脑已开机，并在 Pi Web 菜单中开启了“手机远程访问”。</string>
+    <string name="no_computer">没有响应。请确认电脑已开机，并在 Pi Web 菜单中开启了“手机远程访问”。</string>
     <string name="retry">重试</string>
-    <string name="other_computer">重新扫码</string>
     <string name="saved">已保存到“下载”：%s</string>
     <string name="save_failed">下载失败</string>
-    <string name="connect">连接你的电脑</string>
-    <string name="failed">“%s”未连接</string>
     <string name="reconnecting">与电脑的连接已断开，正在重连…</string>
-    <string name="computers">切换电脑</string>
+    <string name="computers">我的电脑</string>
     <string name="current">当前</string>
     <string name="remove">删除</string>
     <string name="remove_name">删除“%s”？</string>
     <string name="remove_text">要再次连接，需要重新扫描它的二维码。</string>
+    <string name="stop">停止</string>
 </resources>

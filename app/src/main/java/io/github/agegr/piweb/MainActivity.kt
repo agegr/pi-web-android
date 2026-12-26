@@ -56,10 +56,12 @@ import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
-    /** The app's own screen, over the page; `redraw` builds it again in the other theme. */
+    /** The app's one screen, the list of computers, over the page. */
     private var screen: View? = null
-    private var redraw: (() -> Unit)? = null
-    /** That screen is the list of computers. */
+    /** What the list says of the current computer. */
+    private enum class State { IDLE, CONNECTING, NO_NODE, NO_COMPUTER }
+    private var state = State.IDLE
+    /** The user is at the list by choice: nothing connects meanwhile. */
     private var listing = false
     private var web: WebView? = null
     private var pageFailed = false
@@ -94,8 +96,7 @@ class MainActivity : ComponentActivity() {
                 val page = web
                 when {
                     page != null && screen == null && page.canGoBack() -> page.goBack()
-                    // Above a computer's page are the computers, if there is a choice.
-                    !listing && Computers.all.size > 1 -> showComputers()
+                    screen == null && page != null -> showComputers()
                     else -> {
                         listing = false
                         moveTaskToBack(true)
@@ -118,7 +119,7 @@ class MainActivity : ComponentActivity() {
     /** The shortcuts behind the app's icon. */
     private fun follow(intent: Intent) {
         when (intent.action) {
-            COMPUTERS -> if (Computers.all.isNotEmpty()) showComputers()
+            COMPUTERS -> showComputers()
             OPEN -> Computers.all.find { it.id == intent.getStringExtra(COMPUTER) }?.let(::open)
         }
     }
@@ -140,7 +141,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun resume() {
-        val computer = Computers.current ?: return showSetup()
+        val computer = Computers.current ?: return showList(State.IDLE)
         if (web != null && !pageFailed) hideScreen()
         connect(computer)
     }
@@ -151,7 +152,7 @@ class MainActivity : ComponentActivity() {
         root.removeCallbacks(watch)
         // A page that is there stays in view, under a notice should it take longer.
         val overPage = web != null && !pageFailed && !fresh && screen == null
-        if (overPage) root.postDelayed(notice, if (again) 0 else 1_500) else if (!again) showConnecting(pairing)
+        if (overPage) root.postDelayed(notice, if (again) 0 else 1_500) else if (!again) showList(State.CONNECTING)
         Tunnel.connect(pairing, fresh) { problem -> whileStarted {
             // Answered just as the user went elsewhere.
             if (listing || pairing.config != Computers.current?.config) return@whileStarted
@@ -164,7 +165,7 @@ class MainActivity : ComponentActivity() {
                 showPage(pairing)
                 root.postDelayed(watch, WATCH_MS)
             } else {
-                if (!overPage) showProblem(pairing, if (problem == Tunnel.Problem.NO_NODE) R.string.no_node else R.string.no_computer)
+                if (!overPage) showList(if (problem == Tunnel.Problem.NO_NODE) State.NO_NODE else State.NO_COMPUTER)
                 connect(pairing, again = true)
             }
         } }
@@ -240,10 +241,11 @@ class MainActivity : ComponentActivity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-    /** Laid out as Pi Web's sign-in page, which may come next in the same place. */
-    private fun show(subtitle: String, text: Int?, busy: Boolean, vararg actions: Pair<Int, () -> Unit>, rows: List<Pairing> = emptyList()) {
-        redraw = { show(subtitle, text, busy, *actions, rows = rows) }
-        listing = rows.isNotEmpty()
+    /** Every state is in the computer's row. Laid out as Pi Web's sign-in page, which may come next. */
+    private fun showList(now: State) {
+        state = now
+        val computers = Computers.all
+        listing = now == State.IDLE && computers.isNotEmpty()
         notice.hide()
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.addView(LinearLayout(this).apply {
@@ -252,21 +254,13 @@ class MainActivity : ComponentActivity() {
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(label(R.string.app_name, 22f, R.color.text).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
-                addView(label(subtitle, 13f, R.color.muted))
+                addView(label(R.string.computers, 13f, R.color.muted))
             })
         })
-        column.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            isIndeterminate = true
-            indeterminateTintList = ColorStateList.valueOf(getColor(R.color.accent))
-            visibility = if (busy) View.VISIBLE else View.GONE
-        }, LinearLayout.LayoutParams(MATCH_PARENT, dp(16)).apply { topMargin = dp(20) })
-        if (text != null) column.addView(label(text, 15f, R.color.text).apply { setLineSpacing(0f, 1.3f) }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(22) })
-        rows.forEachIndexed { index, computer ->
-            column.addView(row(computer), LinearLayout.LayoutParams(MATCH_PARENT, dp(52)).apply { topMargin = dp(if (index == 0) 24 else 8) })
-        }
-        actions.forEachIndexed { index, (name, action) ->
-            column.addView(button(name, primary = index == 0, action), LinearLayout.LayoutParams(MATCH_PARENT, dp(48)).apply { topMargin = dp(if (index == 0) 22 else 10) })
-        }
+        fun add(view: View, height: Int, top: Int) = column.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, height).apply { topMargin = dp(top) })
+        if (computers.isEmpty()) add(label(R.string.setup, 15f, R.color.text).apply { setLineSpacing(0f, 1.3f) }, WRAP_CONTENT, 22)
+        computers.forEachIndexed { index, computer -> add(row(computer, if (computer.id == Computers.current?.id) now else State.IDLE), WRAP_CONTENT, if (index == 0) 24 else 8) }
+        add(scanButton(), dp(48), 22)
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             isClickable = true
@@ -290,7 +284,7 @@ class MainActivity : ComponentActivity() {
         screen?.let(root::removeView)
         screen = null
         web?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-        redraw = null
+        state = State.IDLE
         listing = false
     }
 
@@ -302,14 +296,11 @@ class MainActivity : ComponentActivity() {
         setTextColor(getColor(color))
     }
 
-    private fun button(name: Int, primary: Boolean, action: () -> Unit) = LinearLayout(this).apply {
-        gravity = Gravity.CENTER
-        isFocusable = true
-        fun shape(color: Int) = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(getColor(color)) }
-        val pressed = ColorUtils.setAlphaComponent(getColor(if (primary) R.color.accent_contrast else R.color.text), 40)
-        background = RippleDrawable(ColorStateList.valueOf(pressed), shape(if (primary) R.color.accent else R.color.panel), null)
-        if (name == R.string.scan) addView(ImageView(context).apply { setImageResource(R.drawable.ic_scan) }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8) })
-        addView(label(name, 15f, if (primary) R.color.accent_contrast else R.color.text).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
+    private val ripple get() = ColorStateList.valueOf(ColorUtils.setAlphaComponent(getColor(R.color.text), 40))
+
+    private fun box(color: Int) = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(getColor(color)) }
+
+    private fun View.button(action: () -> Unit) {
         accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
@@ -319,57 +310,75 @@ class MainActivity : ComponentActivity() {
         setOnClickListener { action() }
     }
 
-    override fun onConfigurationChanged(config: Configuration) {
-        super.onConfigurationChanged(config)
-        redraw?.invoke() ?: web?.let(::matchPage)
+    private fun scanButton() = LinearLayout(this).apply {
+        gravity = Gravity.CENTER
+        background = RippleDrawable(ColorStateList.valueOf(ColorUtils.setAlphaComponent(getColor(R.color.accent_contrast), 40)), box(R.color.accent), null)
+        addView(ImageView(context).apply { setImageResource(R.drawable.ic_scan) }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8) })
+        addView(label(R.string.scan, 15f, R.color.accent_contrast).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
+        button(::scan)
     }
 
-    /** The choice: opens one, removes one, adds one. Nothing reconnects behind it. */
+    override fun onConfigurationChanged(config: Configuration) {
+        super.onConfigurationChanged(config)
+        if (screen != null) showList(state) else web?.let(::matchPage)
+    }
+
+    /** By choice, so whatever was connecting stops. */
     private fun showComputers() {
         Tunnel.cancel()
         root.removeCallbacks(watch)
-        show(getString(R.string.computers), null, false, R.string.scan to ::scan, rows = Computers.all)
+        showList(State.IDLE)
     }
 
-    private fun row(computer: Pairing) = LinearLayout(this).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        val ripple = ColorStateList.valueOf(ColorUtils.setAlphaComponent(getColor(R.color.text), 40))
-        background = RippleDrawable(ripple, GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(getColor(R.color.panel)) }, null)
-        addView(label(computer.name, 15f, R.color.text).apply {
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(16), 0, dp(8), 0)
-        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        if (computer.id == Computers.current?.id) addView(label(R.string.current, 13f, R.color.muted))
-        addView(label("✕", 15f, R.color.muted).apply {
+    private fun row(computer: Pairing, state: State) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = RippleDrawable(ripple, box(R.color.panel), null)
+        fun action(text: String, color: Int, run: () -> Unit) = label(text, 14f, color).apply {
             gravity = Gravity.CENTER
-            contentDescription = getString(R.string.remove_name, computer.name)
-            background = RippleDrawable(ripple, null, GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) })
-            setOnClickListener { remove(computer) }
-        }, LinearLayout.LayoutParams(dp(48), dp(48)))
-        setOnClickListener { open(computer) }
+            minWidth = dp(48)
+            background = RippleDrawable(ripple, null, box(R.color.panel))
+            button(run)
+        }
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label(computer.name, 15f, R.color.text).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(16), 0, dp(8), 0)
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            if (state == State.CONNECTING) {
+                addView(ProgressBar(context).apply {
+                    indeterminateTintList = ColorStateList.valueOf(getColor(R.color.accent))
+                }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(6) })
+                addView(label(R.string.connecting, 13f, R.color.muted))
+                addView(action(getString(R.string.stop), R.color.accent, ::showComputers), LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT).apply { marginEnd = dp(4) })
+            } else {
+                if (state != State.IDLE) addView(action(getString(R.string.retry), R.color.accent) { connect(computer, fresh = true) }, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
+                // Its page is still there, behind the list.
+                else if (web != null && !pageFailed && computer.id == Computers.current?.id) addView(label(R.string.current, 13f, R.color.muted))
+                addView(action("✕", R.color.muted) { remove(computer) }.apply { contentDescription = getString(R.string.remove_name, computer.name) }, LinearLayout.LayoutParams(dp(48), MATCH_PARENT))
+            }
+        }, LinearLayout.LayoutParams(MATCH_PARENT, dp(52)))
+        if (state == State.NO_NODE || state == State.NO_COMPUTER) addView(label(if (state == State.NO_NODE) R.string.no_node else R.string.no_computer, 13f, R.color.muted).apply {
+            setLineSpacing(0f, 1.3f)
+            setPadding(dp(16), 0, dp(16), dp(14))
+        })
+        if (state != State.CONNECTING) setOnClickListener { open(computer) }
     }
 
     private fun remove(computer: Pairing) {
         AlertDialog.Builder(this).setTitle(getString(R.string.remove_name, computer.name)).setMessage(R.string.remove_text)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.remove) { _, _ ->
-                if (computer.id == Computers.current?.id) {
+                val current = computer.id == Computers.current?.id
+                Computers.remove(computer)
+                if (current) {
                     closePage()
                     Tunnel.stop()
-                }
-                Computers.remove(computer)
-                if (Computers.all.isEmpty()) showSetup() else showComputers()
+                    showComputers()
+                } else showList(state)
             }.show()
     }
-
-    private fun showSetup() = show(getString(R.string.connect), R.string.setup, false, R.string.scan to ::scan)
-
-    private fun showConnecting(computer: Pairing) = show(getString(R.string.connecting, computer.name), null, true)
-
-    private fun showProblem(computer: Pairing, text: Int) = show(getString(R.string.failed, computer.name), text, false,
-        R.string.retry to { connect(computer, fresh = true) },
-        if (Computers.all.size > 1) R.string.computers to ::showComputers else R.string.other_computer to ::scan)
 
     /** The strips behind the system bars take the page's background. */
     private fun paintBars(color: Int) {

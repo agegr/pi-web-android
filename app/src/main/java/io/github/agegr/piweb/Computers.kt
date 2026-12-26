@@ -14,30 +14,34 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 
-/** The computers this phone was set up for, the one used last first. */
+/** The computers this phone was set up for, in the order they were added. */
 object Computers {
     private lateinit var app: Application
     private val prefs get() = app.getSharedPreferences("pairing", Context.MODE_PRIVATE)
 
     var all = emptyList<Pairing>()
         private set
-    val current get() = all.firstOrNull()
+    private var used: String? = null
+    /** The one used last. */
+    val current get() = all.find { it.id == used } ?: all.firstOrNull()
 
     fun init(application: Application) {
         app = application
         all = JSONArray(prefs.getString("computers", "[]")).let { list -> List(list.length(), list::getString) }.mapNotNull(Pairing::parse)
+        used = prefs.getString("used", null)
     }
 
-    fun use(computer: Pairing) = save(all.used(computer))
+    fun use(computer: Pairing) = save(all.with(computer), computer.id)
 
-    fun remove(computer: Pairing) = save(all.filter { it.id != computer.id })
+    fun remove(computer: Pairing) = save(all.filter { it.id != computer.id }, used)
 
-    private fun save(list: List<Pairing>) {
+    private fun save(list: List<Pairing>, last: String?) {
         all = list
-        prefs.edit().putString("computers", JSONArray(list.map { it.text }).toString()).apply()
+        used = last
+        prefs.edit().putString("computers", JSONArray(list.map { it.text }).toString()).putString("used", last).apply()
         // Behind the app's icon: the others, since the icon itself opens this one.
         app.getSystemService(ShortcutManager::class.java).run {
-            dynamicShortcuts = list.drop(1).take(3).mapIndexed { rank, computer ->
+            dynamicShortcuts = (list - setOfNotNull(current)).take(3).mapIndexed { rank, computer ->
                 ShortcutInfo.Builder(app, computer.id).setShortLabel(computer.name).setRank(rank)
                     .setIcon(Icon.createWithResource(app, R.mipmap.ic_launcher))
                     .setIntent(Intent(MainActivity.OPEN, null, app, MainActivity::class.java).putExtra(MainActivity.COMPUTER, computer.id)).build()
@@ -68,5 +72,5 @@ object Computers {
     }
 }
 
-/** With this one first. A code scanned again replaces what the phone had of that computer. */
-fun List<Pairing>.used(computer: Pairing) = listOf(computer) + filter { it.id != computer.id }
+/** A code scanned again replaces what the phone had of that computer, in its place. */
+fun List<Pairing>.with(computer: Pairing) = if (any { it.id == computer.id }) map { if (it.id == computer.id) computer else it } else this + computer

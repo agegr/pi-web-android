@@ -4,19 +4,17 @@
     <string name="scan">Scan Code</string>
     <string name="scan_prompt">Scan the code on your computer</string>
     <string name="bad_code">This is not a Pi Web code.</string>
-    <string name="connecting">Connecting to %s…</string>
+    <string name="connecting">Connecting…</string>
     <string name="no_node">No connection to the internet or the nodes.</string>
-    <string name="no_computer">Your computer does not answer. Is it on, with Phone Access in Pi Web\'s menu checked?</string>
-    <string name="retry">Try Again</string>
-    <string name="other_computer">Scan Another Code</string>
+    <string name="no_computer">No answer. Is it on, with Phone Access in Pi Web\'s menu checked?</string>
+    <string name="retry">Retry</string>
     <string name="saved">Saved to Downloads: %s</string>
     <string name="save_failed">The download failed</string>
-    <string name="connect">Connect to your computer</string>
-    <string name="failed">Not connected to %s</string>
     <string name="reconnecting">Connection to your computer lost. Reconnecting…</string>
-    <string name="computers">Computers</string>
+    <string name="computers">Your Computers</string>
     <string name="current">Current</string>
     <string name="remove">Remove</string>
     <string name="remove_name">Remove %s?</string>
     <string name="remove_text">To connect to it again, scan its code.</string>
+    <string name="stop">Stop</string>
 </resources>

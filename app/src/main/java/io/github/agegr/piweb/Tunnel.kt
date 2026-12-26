@@ -22,6 +22,7 @@ const val TAG = "PiWeb"
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        Pictures.init(this)
         Computers.init(this)
         Tunnel.init(this)
     }

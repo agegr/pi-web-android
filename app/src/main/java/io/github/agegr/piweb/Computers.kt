@@ -33,7 +33,10 @@ object Computers {
 
     fun use(computer: Pairing) = save(all.with(computer), computer.id)
 
-    fun remove(computer: Pairing) = save(all.filter { it.id != computer.id }, used)
+    fun remove(computer: Pairing) {
+        save(all.filter { it.id != computer.id }, used)
+        Pictures.remove(computer.id)
+    }
 
     private fun save(list: List<Pairing>, last: String?) {
         all = list

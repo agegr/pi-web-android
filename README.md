@@ -13,7 +13,7 @@ Opens [Pi Web](https://github.com/agegr/pi-web) at home from an Android phone, o
 
 The app connects, signs in and shows Pi Web. The pages come from the computer, so updating Pi Web there is enough.
 
-Scan another computer's code to add it. To switch, hold the app's icon, or go back from the page: the list opens, removes and adds computers. One is connected at a time, and each keeps its own sign-in.
+Scan another computer's code to add it. To switch, hold the app's icon, or go back from the page: each computer has a card with its page as last seen, kept on the phone only. There you open, remove and add computers. One is connected at a time, and each keeps its own sign-in.
 
 It needs Android 10 or later on a 64-bit ARM phone.
 
@@ -35,6 +35,12 @@ scripts/build-native.sh   # EasyTier's library, once
 ```
 
 The first needs [rustup](https://rustup.rs), `cargo install cargo-ndk`, `protoc`, and Android NDK 26.0.10792818 in `ANDROID_NDK_HOME`; the second JDK 17 or later and the Android SDK. [The workflow](.github/workflows/ci.yml) shows every step.
+
+## Release
+
+Once, on your own computer: `scripts/new-key.sh` makes the signing key and stores it in the repository's secrets. Back the file up with its password, since an update needs the same key.
+
+Then, for each release, raise `versionCode` and `versionName` in `app/build.gradle.kts` and push a tag such as `v0.5.0`. The workflow signs the APK and publishes it.
 
 ## License
 

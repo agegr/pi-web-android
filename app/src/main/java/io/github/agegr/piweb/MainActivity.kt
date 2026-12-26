@@ -1,5 +1,6 @@
 package io.github.agegr.piweb
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
@@ -8,22 +9,32 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Outline
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.text.TextUtils
 import android.util.Log
 import android.view.Gravity
+import android.view.PixelCopy
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.PathInterpolator
 import android.webkit.MimeTypeMap
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
@@ -43,10 +54,12 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.animation.doOnEnd
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.Lifecycle
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -61,6 +74,9 @@ class MainActivity : ComponentActivity() {
     /** What the list says of the current computer. */
     private enum class State { IDLE, CONNECTING, NO_NODE, NO_COMPUTER }
     private var state = State.IDLE
+    /** Where the current computer's page is in the list. */
+    private var place: View? = null
+    private var motion: ValueAnimator? = null
     /** The user is at the list by choice: nothing connects meanwhile. */
     private var listing = false
     private var web: WebView? = null
@@ -96,7 +112,7 @@ class MainActivity : ComponentActivity() {
                 val page = web
                 when {
                     page != null && screen == null && page.canGoBack() -> page.goBack()
-                    screen == null && page != null -> showComputers()
+                    screen == null && page != null -> picture { whileStarted { if (web === page && screen == null) showComputers(closing = true) } }
                     else -> {
                         listing = false
                         moveTaskToBack(true)
@@ -130,6 +146,11 @@ class MainActivity : ComponentActivity() {
         Tunnel.onNetworkChange = { runOnUiThread { if (!listing) Computers.current?.let { connect(it, again = screen != null) } } }
     }
 
+    override fun onPause() {
+        super.onPause()
+        picture()
+    }
+
     override fun onStop() {
         super.onStop()
         Tunnel.onNetworkChange = null
@@ -140,9 +161,9 @@ class MainActivity : ComponentActivity() {
         Computers.current?.let { Computers.cookies(it).flush() }
     }
 
-    private fun resume() {
+    private fun resume(opening: Boolean = false) {
         val computer = Computers.current ?: return showList(State.IDLE)
-        if (web != null && !pageFailed) hideScreen()
+        if (web != null && !pageFailed) hideScreen(opening)
         connect(computer)
     }
 
@@ -228,10 +249,11 @@ class MainActivity : ComponentActivity() {
             Computers.use(computer)
         }
         listing = false
-        resume()
+        resume(opening = true)
     }
 
     private fun closePage() {
+        motion?.end()
         web?.let { root.removeView(it); it.destroy() }
         web = null
         pageFailed = false
@@ -241,8 +263,10 @@ class MainActivity : ComponentActivity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-    /** Every state is in the computer's row. Laid out as Pi Web's sign-in page, which may come next. */
-    private fun showList(now: State) {
+    /** The one list: every state is on the computer's card. `closing`: out of its page. */
+    private fun showList(now: State, closing: Boolean = false) {
+        motion?.end()
+        place = null
         state = now
         val computers = Computers.all
         listing = now == State.IDLE && computers.isNotEmpty()
@@ -259,7 +283,14 @@ class MainActivity : ComponentActivity() {
         })
         fun add(view: View, height: Int, top: Int) = column.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, height).apply { topMargin = dp(top) })
         if (computers.isEmpty()) add(label(R.string.setup, 15f, R.color.text).apply { setLineSpacing(0f, 1.3f) }, WRAP_CONTENT, 22)
-        computers.forEachIndexed { index, computer -> add(row(computer, if (computer.id == Computers.current?.id) now else State.IDLE), WRAP_CONTENT, if (index == 0) 24 else 8) }
+        val full = minOf(dp(360), resources.displayMetrics.widthPixels - dp(48))
+        val half = (full - dp(16)) / 2
+        for (pair in computers.chunked(2)) add(LinearLayout(this).apply {
+            pair.forEachIndexed { index, computer ->
+                val state = if (computer.id == Computers.current?.id) now else State.IDLE
+                addView(card(computer, state, if (computers.size == 1) full else half), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = if (index == 0) 0 else dp(16) })
+            }
+        }, WRAP_CONTENT, if (pair[0] === computers[0]) 24 else 16)
         add(scanButton(), dp(48), 22)
         val scroll = ScrollView(this).apply {
             isFillViewport = true
@@ -267,22 +298,39 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(getColor(R.color.bg))
             addView(FrameLayout(context).apply {
                 setPadding(dp(24), dp(24), dp(24), dp(24))
-                val width = minOf(dp(360), resources.displayMetrics.widthPixels - dp(48))
-                addView(column, FrameLayout.LayoutParams(width, WRAP_CONTENT, Gravity.CENTER))
+                addView(column, FrameLayout.LayoutParams(full, WRAP_CONTENT, Gravity.CENTER))
             })
         }
+        val scrolled = screen?.scrollY ?: 0
         screen?.let(root::removeView)
         screen = scroll
         // The page may have been typed in.
         WindowCompat.getInsetsController(window, root).hide(WindowInsetsCompat.Type.ime())
         web?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        root.addView(scroll, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val page = web.takeIf { closing && ValueAnimator.areAnimatorsEnabled() }
+        root.addView(scroll, if (page == null) -1 else 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        scroll.doOnLayout {
+            scroll.scrollTo(0, scrolled)
+            val card = place
+            if (page == null || card == null || screen !== scroll) return@doOnLayout
+            card.requestRectangleOnScreen(Rect(0, 0, card.width, card.height), true)
+            morph(page, card, opening = false) { scroll.bringToFront() }
+        }
         paintBars(getColor(R.color.bg))
     }
 
-    private fun hideScreen() {
-        screen?.let(root::removeView)
+    private fun hideScreen(opening: Boolean = false) {
+        // Gone already, perhaps still growing out of its card.
+        val list = screen ?: return
+        motion?.end()
+        val page = web
+        val card = place
+        if (page != null && card != null && opening && card.isLaidOut && ValueAnimator.areAnimatorsEnabled()) {
+            page.bringToFront()
+            morph(page, card, opening = true) { root.removeView(list) }
+        } else root.removeView(list)
         screen = null
+        place = null
         web?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         state = State.IDLE
         listing = false
@@ -324,46 +372,130 @@ class MainActivity : ComponentActivity() {
     }
 
     /** By choice, so whatever was connecting stops. */
-    private fun showComputers() {
+    private fun showComputers(closing: Boolean = false) {
         Tunnel.cancel()
         root.removeCallbacks(watch)
-        showList(State.IDLE)
+        showList(State.IDLE, closing)
     }
 
-    private fun row(computer: Pairing, state: State) = LinearLayout(this).apply {
+    /** The page as last seen, with the state over it and the name below. */
+    private fun card(computer: Pairing, state: State, width: Int) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = RippleDrawable(ripple, box(R.color.panel), null)
-        fun action(text: String, color: Int, run: () -> Unit) = label(text, 14f, color).apply {
-            gravity = Gravity.CENTER
-            minWidth = dp(48)
-            background = RippleDrawable(ripple, null, box(R.color.panel))
-            button(run)
+        val current = computer.id == Computers.current?.id
+        // Its page is still there, behind the list.
+        val open = current && state == State.IDLE && web != null && !pageFailed
+        contentDescription = if (open) "${computer.name}, ${getString(R.string.current)}" else computer.name
+        val height = width * 5 / 4
+        val frame = FrameLayout(context).apply {
+            background = box(R.color.panel)
+            clipToOutline = true
+            minimumHeight = height
+            isDuplicateParentStateEnabled = true
+            foreground = RippleDrawable(ripple, box(android.R.color.transparent).apply { setStroke(dp(if (open) 2 else 1), getColor(if (open) R.color.accent else R.color.hover)) }, box(R.color.text))
         }
-        addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(label(computer.name, 15f, R.color.text).apply {
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(16), 0, dp(8), 0)
-            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val picture = Pictures[computer.id]
+        if (picture != null) frame.addView(ImageView(context).apply {
+            setImageBitmap(picture)
+            scaleType = ImageView.ScaleType.MATRIX
+            imageMatrix = Matrix().apply { (width / picture.width.toFloat()).let { setScale(it, it) } }
+        }, FrameLayout.LayoutParams(MATCH_PARENT, height))
+        else if (state == State.IDLE) frame.addView(ImageView(context).apply { setImageResource(R.drawable.logo); alpha = 0.4f }, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.CENTER))
+        if (state != State.IDLE) frame.addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            // More, should a large font need it.
+            minimumHeight = height
+            setBackgroundColor(ColorUtils.setAlphaComponent(getColor(R.color.bg), 225))
+            fun action(text: Int, run: () -> Unit) = addView(label(text, 14f, R.color.accent).apply {
+                gravity = Gravity.CENTER
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                minWidth = dp(72)
+                background = RippleDrawable(ripple, null, box(R.color.panel))
+                button(run)
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)))
             if (state == State.CONNECTING) {
-                addView(ProgressBar(context).apply {
-                    indeterminateTintList = ColorStateList.valueOf(getColor(R.color.accent))
-                }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(6) })
-                addView(label(R.string.connecting, 13f, R.color.muted))
-                addView(action(getString(R.string.stop), R.color.accent, ::showComputers), LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT).apply { marginEnd = dp(4) })
+                addView(ProgressBar(context).apply { indeterminateTintList = ColorStateList.valueOf(getColor(R.color.accent)) }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { bottomMargin = dp(10) })
+                addView(label(R.string.connecting, 13f, R.color.text).apply { gravity = Gravity.CENTER })
+                action(R.string.stop) { showComputers() }
             } else {
-                if (state != State.IDLE) addView(action(getString(R.string.retry), R.color.accent) { connect(computer, fresh = true) }, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
-                // Its page is still there, behind the list.
-                else if (web != null && !pageFailed && computer.id == Computers.current?.id) addView(label(R.string.current, 13f, R.color.muted))
-                addView(action("✕", R.color.muted) { remove(computer) }.apply { contentDescription = getString(R.string.remove_name, computer.name) }, LinearLayout.LayoutParams(dp(48), MATCH_PARENT))
+                addView(label(if (state == State.NO_NODE) R.string.no_node else R.string.no_computer, 13f, R.color.text).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) })
+                action(R.string.retry) { connect(computer, fresh = true) }
             }
-        }, LinearLayout.LayoutParams(MATCH_PARENT, dp(52)))
-        if (state == State.NO_NODE || state == State.NO_COMPUTER) addView(label(if (state == State.NO_NODE) R.string.no_node else R.string.no_computer, 13f, R.color.muted).apply {
-            setLineSpacing(0f, 1.3f)
-            setPadding(dp(16), 0, dp(16), dp(14))
-        })
-        if (state != State.CONNECTING) setOnClickListener { open(computer) }
+        }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        if (state != State.CONNECTING) frame.addView(label("✕", 13f, R.color.text).apply {
+            gravity = Gravity.CENTER
+            contentDescription = getString(R.string.remove_name, computer.name)
+            background = InsetDrawable(GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(getColor(R.color.bg)); setStroke(dp(1), getColor(R.color.hover)) }, dp(9))
+            button { remove(computer) }
+        }, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END))
+        addView(frame, LinearLayout.LayoutParams(width, WRAP_CONTENT))
+        addView(label(computer.name, 14f, R.color.text).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(2), dp(8), dp(2), 0)
+        }, LinearLayout.LayoutParams(width, WRAP_CONTENT))
+        if (current) place = frame
+        if (state != State.CONNECTING) button { open(computer) }
+    }
+
+    /** The page shrinks into its card, or grows out of it. */
+    private fun morph(page: View, card: View, opening: Boolean, done: () -> Unit) {
+        val box = Rect(0, 0, card.width, card.height)
+        root.offsetDescendantRectToMyCoords(card, box)
+        box.offset(-page.left, -page.top)
+        val small = box.width() / page.width.toFloat()
+        var edge = page.height
+        var corner = 0f
+        page.pivotX = 0f
+        page.pivotY = 0f
+        page.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, edge, corner)
+        }
+        page.clipToOutline = true
+        fun at(size: Float) {
+            val scale = small + (1 - small) * size
+            page.scaleX = scale
+            page.scaleY = scale
+            page.translationX = box.left * (1 - size)
+            page.translationY = box.top * (1 - size)
+            edge = ((box.height() + (page.height - box.height()) * size) / scale).toInt().coerceAtMost(page.height)
+            corner = dp(10) * (1 - size) / scale
+            // A white page on white: the shadow is its edge.
+            page.elevation = dp(12) * size
+            page.invalidateOutline()
+        }
+        val (from, to) = if (opening) 0f to 1f else 1f to 0f
+        at(from)
+        motion = ValueAnimator.ofFloat(from, to).apply {
+            duration = 280
+            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+            addUpdateListener { at(it.animatedValue as Float) }
+            doOnEnd {
+                motion = null
+                at(1f)
+                page.clipToOutline = false
+                page.elevation = 0f
+                done()
+            }
+            start()
+        }
+    }
+
+    /** Keeps what the page shows for its card. */
+    private fun picture(then: () -> Unit = {}) {
+        val page = web
+        val computer = Computers.current
+        if (page == null || computer == null || screen != null || pageFailed || notice.shown || motion != null || page.width == 0) return then()
+        val (x, y) = IntArray(2).also(page::getLocationInWindow)
+        val width = minOf(page.width, dp(240))
+        val bitmap = Bitmap.createBitmap(width, page.height * width / page.width, Bitmap.Config.RGB_565)
+        runCatching {
+            PixelCopy.request(window, Rect(x, y, x + page.width, y + page.height), bitmap, { result ->
+                if (result == PixelCopy.SUCCESS && Computers.all.any { it.id == computer.id }) Pictures[computer.id] = bitmap
+                then()
+            }, Handler(Looper.getMainLooper()))
+        }.onFailure { then() }
     }
 
     private fun remove(computer: Pairing) {
@@ -420,7 +552,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun reveal(page: WebView) {
-        hideScreen()
+        hideScreen(opening = true)
         page.requestFocus()
         matchPage(page)
     }
@@ -520,6 +652,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        motion?.end()
         web?.destroy()
         super.onDestroy()
     }

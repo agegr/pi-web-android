@@ -9,17 +9,25 @@ android {
         applicationId = "io.github.agegr.piweb"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
         ndk { abiFilters += "arm64-v8a" }
+    }
+    // The key of the releases (scripts/new-key.sh), which only the release workflow has.
+    val key = System.getenv("SIGNING_KEY_FILE")
+    if (key != null) signingConfigs.create("release") {
+        storeFile = file(key)
+        storeType = "PKCS12"
+        storePassword = System.getenv("SIGNING_PASSWORD")
+        keyAlias = "pi-web"
+        keyPassword = storePassword
     }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the debug key of whoever builds it, until there is a release key.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (key != null) "release" else "debug")
         }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -37,9 +38,38 @@ jobs:
           cargo install cargo-ndk --version 4.1.2 --locked
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK" scripts/build-native.sh
 
-      - run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
+      # A tag is a release: it has the version's name, and the one key that can update the app.
+      - name: Get the signing key
+        if: github.ref_type == 'tag'
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          grep -qF "versionName = \"${GITHUB_REF_NAME#v}\"" app/build.gradle.kts || { echo "::error::The tag is not the app's versionName"; exit 1; }
+          [ -n "$SIGNING_KEY" ] || { echo "::error::No signing key: run scripts/new-key.sh"; exit 1; }
+          (umask 077; base64 -d <<< "$SIGNING_KEY" > "$RUNNER_TEMP/key.p12")
+          echo "SIGNING_KEY_FILE=$RUNNER_TEMP/key.p12" >> "$GITHUB_ENV"
+      - name: Build
+        env:
+          SIGNING_PASSWORD: ${{ github.ref_type == 'tag' && secrets.SIGNING_PASSWORD || '' }}
+        run: |
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease
+          mv app/build/outputs/apk/release/app-release.apk pi-web-android.apk
       - uses: actions/upload-artifact@v7
         with:
           name: pi-web-android
-          path: app/build/outputs/apk/release/app-release.apk
+          path: pi-web-android.apk
           if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pi-web-android
+      - run: gh release create "$GITHUB_REF_NAME" pi-web-android.apk --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

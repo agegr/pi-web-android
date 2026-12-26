@@ -2,7 +2,7 @@ package io.github.agegr.piweb
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.ClipboardManager
+import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -17,13 +17,13 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.text.TextUtils
 import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.accessibility.AccessibilityNodeInfo
-import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
@@ -59,6 +59,8 @@ class MainActivity : ComponentActivity() {
     /** The app's own screen, over the page; `redraw` builds it again in the other theme. */
     private var screen: View? = null
     private var redraw: (() -> Unit)? = null
+    /** That screen is the list of computers. */
+    private var listing = false
     private var web: WebView? = null
     private var pageFailed = false
     private var files: ValueCallback<Array<Uri>>? = null
@@ -90,22 +92,41 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val page = web
-                if (page != null && screen == null && page.canGoBack()) page.goBack() else moveTaskToBack(true)
+                when {
+                    page != null && screen == null && page.canGoBack() -> page.goBack()
+                    // Above a computer's page are the computers, if there is a choice.
+                    !listing && Computers.all.size > 1 -> showComputers()
+                    else -> {
+                        listing = false
+                        moveTaskToBack(true)
+                    }
+                }
             }
         })
-        if (intent?.action == SETUP) scan()
+        // A saved state is an old start's, whose shortcut has been followed.
+        if (state == null) {
+            Computers.clean()
+            follow(intent)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == SETUP) scan()
+        follow(intent)
+    }
+
+    /** The shortcuts behind the app's icon. */
+    private fun follow(intent: Intent) {
+        when (intent.action) {
+            COMPUTERS -> if (Computers.all.isNotEmpty()) showComputers()
+            OPEN -> Computers.all.find { it.id == intent.getStringExtra(COMPUTER) }?.let(::open)
+        }
     }
 
     override fun onStart() {
         super.onStart()
-        val pairing = Tunnel.pairing
-        if (pairing == null) showSetup() else connect(pairing)
-        Tunnel.onNetworkChange = { runOnUiThread { Tunnel.pairing?.let { connect(it, again = screen != null) } } }
+        if (!listing) resume()
+        Tunnel.onNetworkChange = { runOnUiThread { if (!listing) Computers.current?.let { connect(it, again = screen != null) } } }
     }
 
     override fun onStop() {
@@ -115,7 +136,13 @@ class MainActivity : ComponentActivity() {
         root.removeCallbacks(notice)
         Tunnel.cancel()
         // Android may end the process from here on; it writes cookies late by itself.
-        CookieManager.getInstance().flush()
+        Computers.current?.let { Computers.cookies(it).flush() }
+    }
+
+    private fun resume() {
+        val computer = Computers.current ?: return showSetup()
+        if (web != null && !pageFailed) hideScreen()
+        connect(computer)
     }
 
     /** `again`: after a try that failed, so that a computer back on is found. */
@@ -124,8 +151,10 @@ class MainActivity : ComponentActivity() {
         root.removeCallbacks(watch)
         // A page that is there stays in view, under a notice should it take longer.
         val overPage = web != null && !pageFailed && !fresh && screen == null
-        if (overPage) root.postDelayed(notice, if (again) 0 else 1_500) else if (!again) showConnecting()
+        if (overPage) root.postDelayed(notice, if (again) 0 else 1_500) else if (!again) showConnecting(pairing)
         Tunnel.connect(pairing, fresh) { problem -> whileStarted {
+            // Answered just as the user went elsewhere.
+            if (listing || pairing.config != Computers.current?.config) return@whileStarted
             if (problem == null) {
                 Log.i(TAG, "usable after ${SystemClock.elapsedRealtime() - since} ms")
                 // What the page asked for in the meantime hangs in the tunnel for
@@ -135,7 +164,7 @@ class MainActivity : ComponentActivity() {
                 showPage(pairing)
                 root.postDelayed(watch, WATCH_MS)
             } else {
-                if (!overPage) showProblem(if (problem == Tunnel.Problem.NO_NODE) R.string.no_node else R.string.no_computer)
+                if (!overPage) showProblem(pairing, if (problem == Tunnel.Problem.NO_NODE) R.string.no_node else R.string.no_computer)
                 connect(pairing, again = true)
             }
         } }
@@ -148,7 +177,7 @@ class MainActivity : ComponentActivity() {
     /** While the page is in view: notices a computer that went away. */
     private val watch = object : Runnable {
         override fun run() {
-            val pairing = Tunnel.pairing ?: return
+            val pairing = Computers.current ?: return
             Tunnel.check(pairing) { alive -> whileStarted {
                 if (alive) root.postDelayed(this, WATCH_MS) else connect(pairing, again = true)
             } }
@@ -185,17 +214,26 @@ class MainActivity : ComponentActivity() {
     private fun scan() = scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false)
         .setOrientationLocked(false).setCaptureActivity(ScanActivity::class.java).setPrompt(getString(R.string.scan_prompt)))
 
-    private fun paste() {
-        val clip = getSystemService(ClipboardManager::class.java).primaryClip
-        pair(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty())
-    }
-
     private fun pair(text: String) {
         val pairing = Pairing.parse(text) ?: return Toast.makeText(this, R.string.bad_code, Toast.LENGTH_LONG).show()
-        Tunnel.pairing = pairing
+        closePage()
+        Computers.use(pairing)
+        connect(pairing, fresh = true)
+    }
+
+    private fun open(computer: Pairing) {
+        if (computer.id != Computers.current?.id) {
+            closePage()
+            Computers.use(computer)
+        }
+        listing = false
+        resume()
+    }
+
+    private fun closePage() {
         web?.let { root.removeView(it); it.destroy() }
         web = null
-        connect(pairing, fresh = true)
+        pageFailed = false
     }
 
     // MARK: The app's own screen
@@ -203,8 +241,9 @@ class MainActivity : ComponentActivity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     /** Laid out as Pi Web's sign-in page, which may come next in the same place. */
-    private fun show(subtitle: Int, text: Int?, busy: Boolean, vararg actions: Pair<Int, () -> Unit>) {
-        redraw = { show(subtitle, text, busy, *actions) }
+    private fun show(subtitle: String, text: Int?, busy: Boolean, vararg actions: Pair<Int, () -> Unit>, rows: List<Pairing> = emptyList()) {
+        redraw = { show(subtitle, text, busy, *actions, rows = rows) }
+        listing = rows.isNotEmpty()
         notice.hide()
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.addView(LinearLayout(this).apply {
@@ -222,6 +261,9 @@ class MainActivity : ComponentActivity() {
             visibility = if (busy) View.VISIBLE else View.GONE
         }, LinearLayout.LayoutParams(MATCH_PARENT, dp(16)).apply { topMargin = dp(20) })
         if (text != null) column.addView(label(text, 15f, R.color.text).apply { setLineSpacing(0f, 1.3f) }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(22) })
+        rows.forEachIndexed { index, computer ->
+            column.addView(row(computer), LinearLayout.LayoutParams(MATCH_PARENT, dp(52)).apply { topMargin = dp(if (index == 0) 24 else 8) })
+        }
         actions.forEachIndexed { index, (name, action) ->
             column.addView(button(name, primary = index == 0, action), LinearLayout.LayoutParams(MATCH_PARENT, dp(48)).apply { topMargin = dp(if (index == 0) 22 else 10) })
         }
@@ -237,6 +279,9 @@ class MainActivity : ComponentActivity() {
         }
         screen?.let(root::removeView)
         screen = scroll
+        // The page may have been typed in.
+        WindowCompat.getInsetsController(window, root).hide(WindowInsetsCompat.Type.ime())
+        web?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         root.addView(scroll, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         paintBars(getColor(R.color.bg))
     }
@@ -244,10 +289,14 @@ class MainActivity : ComponentActivity() {
     private fun hideScreen() {
         screen?.let(root::removeView)
         screen = null
+        web?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         redraw = null
+        listing = false
     }
 
-    private fun label(text: Int, size: Float, color: Int) = TextView(this).apply {
+    private fun label(text: Int, size: Float, color: Int) = label(getString(text), size, color)
+
+    private fun label(text: String, size: Float, color: Int) = TextView(this).apply {
         setText(text)
         textSize = size
         setTextColor(getColor(color))
@@ -275,12 +324,52 @@ class MainActivity : ComponentActivity() {
         redraw?.invoke() ?: web?.let(::matchPage)
     }
 
-    private fun showSetup() = show(R.string.connect, R.string.setup, false, R.string.scan to ::scan, R.string.paste to ::paste)
+    /** The choice: opens one, removes one, adds one. Nothing reconnects behind it. */
+    private fun showComputers() {
+        Tunnel.cancel()
+        root.removeCallbacks(watch)
+        show(getString(R.string.computers), null, false, R.string.scan to ::scan, rows = Computers.all)
+    }
 
-    private fun showConnecting() = show(R.string.connecting, null, true)
+    private fun row(computer: Pairing) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        val ripple = ColorStateList.valueOf(ColorUtils.setAlphaComponent(getColor(R.color.text), 40))
+        background = RippleDrawable(ripple, GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(getColor(R.color.panel)) }, null)
+        addView(label(computer.name, 15f, R.color.text).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(16), 0, dp(8), 0)
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        if (computer.id == Computers.current?.id) addView(label(R.string.current, 13f, R.color.muted))
+        addView(label("✕", 15f, R.color.muted).apply {
+            gravity = Gravity.CENTER
+            contentDescription = getString(R.string.remove_name, computer.name)
+            background = RippleDrawable(ripple, null, GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) })
+            setOnClickListener { remove(computer) }
+        }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        setOnClickListener { open(computer) }
+    }
 
-    private fun showProblem(text: Int) = show(R.string.failed, text, false,
-        R.string.retry to { Tunnel.pairing?.let { connect(it, fresh = true) } ?: showSetup() }, R.string.other_computer to ::scan)
+    private fun remove(computer: Pairing) {
+        AlertDialog.Builder(this).setTitle(getString(R.string.remove_name, computer.name)).setMessage(R.string.remove_text)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.remove) { _, _ ->
+                if (computer.id == Computers.current?.id) {
+                    closePage()
+                    Tunnel.stop()
+                }
+                Computers.remove(computer)
+                if (Computers.all.isEmpty()) showSetup() else showComputers()
+            }.show()
+    }
+
+    private fun showSetup() = show(getString(R.string.connect), R.string.setup, false, R.string.scan to ::scan)
+
+    private fun showConnecting(computer: Pairing) = show(getString(R.string.connecting, computer.name), null, true)
+
+    private fun showProblem(computer: Pairing, text: Int) = show(getString(R.string.failed, computer.name), text, false,
+        R.string.retry to { connect(computer, fresh = true) },
+        if (Computers.all.size > 1) R.string.computers to ::showComputers else R.string.other_computer to ::scan)
 
     /** The strips behind the system bars take the page's background. */
     private fun paintBars(color: Int) {
@@ -295,6 +384,7 @@ class MainActivity : ComponentActivity() {
     private fun showPage(pairing: Pairing) {
         val page = web ?: WebView(this).also { view ->
             web = view
+            Computers.setProfile(view, pairing)
             view.settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -306,7 +396,7 @@ class MainActivity : ComponentActivity() {
             WebView.setWebContentsDebuggingEnabled(applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
             view.webViewClient = Page(pairing)
             view.webChromeClient = Chrome(pairing)
-            view.setDownloadListener { url, agent, disposition, _, _ -> download(url, agent, disposition) }
+            view.setDownloadListener { url, agent, disposition, _, _ -> download(pairing, url, agent, disposition) }
             view.setBackgroundColor(Color.TRANSPARENT)
             root.addView(view, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             view.loadUrl(pairing.origin)
@@ -345,7 +435,7 @@ class MainActivity : ComponentActivity() {
 
         /** Until there is something to see, the connecting screen stays. */
         override fun onPageCommitVisible(view: WebView, url: String) {
-            if (!pageFailed && screen != null) reveal(view)
+            if (!pageFailed && screen != null && !listing) reveal(view)
         }
 
         override fun onPageFinished(view: WebView, url: String) {
@@ -373,6 +463,7 @@ class MainActivity : ComponentActivity() {
         /** window.open and target=_blank: Pi Web's own links stay here, others go to the browser. */
         override fun onCreateWindow(view: WebView, dialog: Boolean, gesture: Boolean, result: android.os.Message): Boolean {
             val probe = WebView(view.context)
+            Computers.setProfile(probe, pairing)
             probe.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(from: WebView, request: WebResourceRequest): Boolean {
                     if (request.url.toString().startsWith("${pairing.origin}/")) view.loadUrl(request.url.toString()) else openOutside(request.url)
@@ -394,9 +485,9 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Fetched here: the system's download manager has no way into the tunnel's port and no sign-in cookie. */
-    private fun download(url: String, agent: String, disposition: String?) {
+    private fun download(pairing: Pairing, url: String, agent: String, disposition: String?) {
         if (!url.startsWith("http://127.0.0.1:")) return Toast.makeText(this, R.string.save_failed, Toast.LENGTH_LONG).show()
-        val cookie = CookieManager.getInstance().getCookie(url)
+        val cookie = Computers.cookies(pairing).getCookie(url)
         thread {
             val name = runCatching {
                 val connection = URL(url).openConnection() as HttpURLConnection
@@ -426,6 +517,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val WATCH_MS = 10_000L
-        const val SETUP = "io.github.agegr.piweb.SETUP"
+        const val COMPUTERS = "io.github.agegr.piweb.COMPUTERS"
+        const val OPEN = "io.github.agegr.piweb.OPEN"
+        const val COMPUTER = "computer"
     }
 }

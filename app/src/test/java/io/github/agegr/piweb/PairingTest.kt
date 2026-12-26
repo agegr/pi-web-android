@@ -2,54 +2,52 @@ package io.github.agegr.piweb
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The text is what pi-web's packaging/phone-access writes. */
+/** The text is what phoneCode() in pi-web's packaging/phone-access/network.mjs writes. */
 class PairingTest {
-    private val config = """
-        instance_name = "pi-web"
-        hostname = "phone"
-        dhcp = true
-        listeners = []
-        tcp_whitelist = ["0"]
-        udp_whitelist = ["0"]
+    private val code = """{"piweb":1,"id":"0123456789ab","name":"张三的 MacBook","network":"pi-web-0123456789abcdef","key":"a-secret-made-up-for-this-test","port":30141,""" +
+        """"nodes":["tcp://node.example.com:11010","udp://[2001:db8::1]:11010"],"login":{"port":50123,"code":"abcdefghijklmnopqrst_-"}}"""
 
-        [network_identity]
-        network_name = "pi-web-0123456789abcdef"
-        network_secret = "a-secret-made-up-for-this-test"
-
-        [[peer]]
-        uri = "tcp://node.example.com:11010"
-
-        [[port_forward]]
-        proto = "tcp"
-        bind_addr = "127.0.0.1:30141"
-        dst_addr = "10.177.170.1:30141"
-
-        [flags]
-        no_tun = true
-    """.trimIndent()
-
-    @Test fun readsTheConfigurationAndTheOneTimeLogin() {
-        val pairing = Pairing.parse("# pi-web-login = 50123 abcdefghijklmnopqrst_-\n$config\n")!!
-        assertEquals("http://127.0.0.1:30141", pairing.origin)
-        assertEquals(50123, pairing.login!!.port)
-        assertEquals("abcdefghijklmnopqrst_-", pairing.login!!.code)
-        // Stored without it: the code is good once.
-        assertFalse(pairing.config.contains("pi-web-login"))
-        assertNull(Pairing.parse(pairing.config)!!.login)
+    @Test fun readsTheComputerAndItsOneTimeLogin() {
+        val computer = Pairing.parse(code)!!
+        assertEquals("0123456789ab", computer.id)
+        assertEquals("张三的 MacBook", computer.name)
+        assertEquals("http://127.0.0.1:30141", computer.origin)
+        assertEquals(50123, computer.login!!.port)
+        assertEquals("abcdefghijklmnopqrst_-", computer.login!!.code)
+        // Kept without it: the code is good once.
+        assertFalse(computer.text.contains("login"))
+        val kept = Pairing.parse(computer.text)!!
+        assertNull(kept.login)
+        assertEquals(computer.config, kept.config)
     }
 
-    @Test fun readsWindowsLineEnds() = assertNotNull(Pairing.parse(config.replace("\n", "\r\n")))
+    @Test fun connectsWithoutANetworkInterfaceAndOpensNothing() {
+        val lines = Pairing.parse(code)!!.config.lines()
+        for (line in listOf("listeners = []", "tcp_whitelist = [\"0\"]", "udp_whitelist = [\"0\"]", "no_tun = true", "bind_addr = \"127.0.0.1:30141\"", "dst_addr = \"10.177.170.1:30141\"",
+            "peer = [{ uri = \"tcp://node.example.com:11010\" }, { uri = \"udp://[2001:db8::1]:11010\" }]")) assertTrue(line, line in lines)
+    }
 
     @Test fun refusesWhatPiWebDoesNotWrite() {
+        fun refused(old: String, new: String) = assertNull(new, Pairing.parse(code.replace(old, new).also { check(it != code) }))
         assertNull(Pairing.parse("https://example.com"))
-        assertNull("a network interface", Pairing.parse(config.replace("no_tun = true", "no_tun = false")))
-        assertNull("open to the network", Pairing.parse(config.replace("127.0.0.1:30141", "0.0.0.0:30141")))
-        assertNull("a second forward", Pairing.parse("$config\n[[port_forward]]\nbind_addr = \"127.0.0.1:8080\""))
-        assertNull("a listener", Pairing.parse(config.replace("listeners = []", "listeners = [\"tcp://0.0.0.0:11010\"]")))
-        assertNull("no secret", Pairing.parse(config.replace(Regex("network_secret = .*"), "network_secret = \"\"")))
+        assertNull(Pairing.parse("{}"))
+        refused("\"piweb\":1", "\"piweb\":2")
+        refused("30141", "80")
+        refused("a-secret-made-up-for-this-test", "")
+        // Nothing gets out of its place in the configuration.
+        refused("a-secret-made-up-for-this-test", "a-secret-made-up\\\"\\n[flags]")
+        refused("tcp://node.example.com:11010", "tcp://node:1\\\" }]\\nlisteners = [\\\"tcp://0.0.0.0:1")
+        refused("0123456789ab\"", "../../0123ab\"")
+    }
+
+    @Test fun aCodeScannedAgainReplacesItsComputer() {
+        fun computer(id: String, port: Int = 30141) = Pairing.parse(code.replace("0123456789ab\"", "$id\"").replace("30141", "$port"))!!
+        val list = emptyList<Pairing>().used(computer("000000000001")).used(computer("000000000002"))
+        assertEquals(listOf("000000000002", "000000000001"), list.map { it.id })
+        assertEquals(listOf(30200, 30141), list.used(computer("000000000001", 30200)).map { it.port })
     }
 }

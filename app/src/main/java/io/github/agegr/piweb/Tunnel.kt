@@ -1,13 +1,14 @@
 package io.github.agegr.piweb
 
 import android.app.Application
-import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import android.webkit.CookieManager
 import com.easytier.jni.EasyTierJNI
+import org.json.JSONException
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -21,6 +22,7 @@ const val TAG = "PiWeb"
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        Computers.init(this)
         Tunnel.init(this)
     }
 }
@@ -28,24 +30,51 @@ class App : Application() {
 /** The code's one-time login: where the computer takes it, inside the network. */
 class Login(val port: Int, val code: String)
 
-/** What the computer's setup page puts in its code: an EasyTier configuration for this phone. */
-class Pairing(val config: String, val port: Int, val login: Login? = null) {
+/**
+ * A computer, as the code on its setup page says: phoneCode() in pi-web's
+ * packaging/phone-access/network.mjs. `text` is that without the login.
+ */
+class Pairing private constructor(val text: String, val id: String, val name: String, val port: Int, login: Login?, val config: String) {
+    /** Gone once the computer has answered it. */
+    @Volatile var login = login
     val origin get() = "http://127.0.0.1:$port"
 
     companion object {
-        /** Only the shape Pi Web writes: no network interface, one forward from this phone's 127.0.0.1. */
-        fun parse(text: String): Pairing? {
-            val whole = text.trim().replace("\r\n", "\n")
-            val line = Regex("""(?m)^# pi-web-login = (\d{4,5}) ([\w-]{22})$""").find(whole)
-            val login = line?.let { Login(it.groupValues[1].toInt(), it.groupValues[2]) }
-            val config = if (line == null) whole else whole.removeRange(line.range).trim()
-            val forwards = Regex("""(?m)^bind_addr = "127\.0\.0\.1:(\d{4,5})"$""").findAll(config).toList()
-            if (config.length > 4096 || forwards.size != 1 || Regex("bind_addr").findAll(config).count() != 1) return null
-            if (!Regex("(?m)^no_tun = true$").containsMatchIn(config) || !Regex("(?m)^listeners = \\[]$").containsMatchIn(config)) return null
-            if (!Regex("""(?m)^network_secret = "\S{16,}"$""").containsMatchIn(config)) return null
-            val port = forwards[0].groupValues[1].toInt()
-            return if (port in 1024..65535) Pairing(config, port, login) else null
-        }
+        fun parse(text: String): Pairing? = try {
+            val code = JSONObject(text)
+            fun JSONObject.match(key: String, pattern: String) = getString(key).also { require(Regex(pattern).matches(it)) { key } }
+            fun JSONObject.port() = getInt("port").also { require(it in 1024..65535) { "port" } }
+            require(code.getInt("piweb") == 1)
+            val login = code.optJSONObject("login")?.let { Login(it.port(), it.match("code", "[\\w-]{22}")) }
+            code.remove("login")
+            val nodes = code.getJSONArray("nodes").let { list -> List(list.length(), list::getString) }
+            require(nodes.isNotEmpty() && nodes.all { Regex("[a-z]+://[a-z0-9.:\\[\\]-]+").matches(it) }) { "nodes" }
+            Pairing(code.toString(), code.match("id", "[0-9a-f]{12}"), code.match("name", ".{1,80}"), code.port(), login,
+                config(code.match("network", "[\\w-]{1,64}"), code.match("key", "[\\w-]{16,64}"), nodes, code.port()))
+        } catch (_: JSONException) { null } catch (_: IllegalArgumentException) { null }
+
+        /** No network interface, nothing open to others, one forward from this phone's 127.0.0.1. */
+        private fun config(network: String, key: String, nodes: List<String>, port: Int) = """
+            instance_name = "pi-web"
+            hostname = "phone"
+            dhcp = true
+            listeners = []
+            tcp_whitelist = ["0"]
+            udp_whitelist = ["0"]
+            peer = [${nodes.joinToString { "{ uri = \"$it\" }" }}]
+
+            [network_identity]
+            network_name = "$network"
+            network_secret = "$key"
+
+            [flags]
+            no_tun = true
+        """.trimIndent() + forward(port, port)
+
+        fun forward(from: Int, to: Int) = "\n\n[[port_forward]]\nproto = \"tcp\"\nbind_addr = \"127.0.0.1:$from\"\ndst_addr = \"$COMPUTER:$to\"\n"
+
+        /** COMPUTER_ADDRESS in the same file. */
+        private const val COMPUTER = "10.177.170.1"
     }
 }
 
@@ -57,8 +86,6 @@ class Pairing(val config: String, val port: Int, val login: Login? = null) {
 object Tunnel {
     enum class Problem { NO_NODE, NO_COMPUTER }
 
-    /** COMPUTER_ADDRESS in pi-web's packaging/phone-access/network.mjs. */
-    private const val COMPUTER = "10.177.170.1"
     private lateinit var app: Application
     private val worker = Executors.newSingleThreadExecutor()
     @Volatile private var network: Network? = null
@@ -68,11 +95,8 @@ object Tunnel {
     private var running: String? = null
     private val request = AtomicInteger()
 
-    val prefs get() = app.getSharedPreferences("pairing", Context.MODE_PRIVATE)!!
-
-    var pairing: Pairing?
-        get() = prefs.getString("config", null)?.let(Pairing::parse)
-        set(value) = prefs.edit().putString("config", value?.config).apply()
+    /** Profiles belong to the main thread. */
+    private val main = Handler(Looper.getMainLooper())
 
     fun init(application: Application) {
         app = application
@@ -143,6 +167,15 @@ object Tunnel {
 
     fun cancel() { request.incrementAndGet() }
 
+    /** For a computer that was removed: nothing of it stays connected. */
+    fun stop() {
+        cancel()
+        worker.execute {
+            EasyTierJNI.stopAllInstances()
+            running = null
+        }
+    }
+
     private fun start(pairing: Pairing) {
         EasyTierJNI.stopAllInstances()
         running = null
@@ -157,7 +190,7 @@ object Tunnel {
 
     private fun loginForward(login: Login): Pair<Int, String> {
         val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
-        return port to "\n\n[[port_forward]]\nproto = \"tcp\"\nbind_addr = \"127.0.0.1:$port\"\ndst_addr = \"$COMPUTER:${login.port}\"\n"
+        return port to Pairing.forward(port, login.port)
     }
 
     /** Trades the code for a session. Without one the page asks for the password, so nothing here is fatal. */
@@ -172,11 +205,14 @@ object Tunnel {
                 doOutput = true
                 outputStream.use { it.write(JSONObject().put("code", login.code).toString().toByteArray()) }
                 Log.i(TAG, "sign-in answered $responseCode")
+                pairing.login = null
                 if (responseCode != 200) return
                 val cookies = JSONObject(inputStream.bufferedReader().readText()).getJSONArray("cookies")
-                CookieManager.getInstance().run {
-                    for (index in 0 until cookies.length()) setCookie(pairing.origin, cookies.getString(index))
-                    flush()
+                main.post {
+                    Computers.cookies(pairing).run {
+                        for (index in 0 until cookies.length()) setCookie(pairing.origin, cookies.getString(index))
+                        flush()
+                    }
                 }
             }
         } catch (error: Exception) {

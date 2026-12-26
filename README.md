@@ -13,6 +13,8 @@ Opens [Pi Web](https://github.com/agegr/pi-web) at home from an Android phone, o
 
 The app connects, signs in and shows Pi Web. The pages come from the computer, so updating Pi Web there is enough.
 
+Scan another computer's code to add it. To switch, hold the app's icon, or go back from the page: the list opens, removes and adds computers. One is connected at a time, and each keeps its own sign-in.
+
 It needs Android 10 or later on a 64-bit ARM phone.
 
 ## How it works
@@ -20,6 +22,7 @@ It needs Android 10 or later on a 64-bit ARM phone.
 - [EasyTier](https://github.com/EasyTier/EasyTier) runs inside the app and connects the phone directly to the computer, encrypted. It uses no VPN slot, so other VPN apps stay connected.
 - Pi Web appears at `http://127.0.0.1:<port>` on the phone, in a WebView.
 - The code holds the network's key and a login code that works once. The password never leaves the computer.
+- Each computer has a WebView profile of its own, since all of them are `127.0.0.1` here. An old WebView without profiles asks for the password after a switch.
 - When the computer goes away, the app says so and reconnects by itself.
 
 Some pairs of networks allow no direct connection; the app then cannot connect. There are no notifications yet.

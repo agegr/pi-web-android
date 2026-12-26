@@ -10,9 +10,8 @@ import android.util.Log
 import com.easytier.jni.EasyTierJNI
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.InetAddress
-import java.net.ServerSocket
 import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -28,34 +27,35 @@ class App : Application() {
     }
 }
 
-/** The code's one-time login: where the computer takes it, inside the network. */
-class Login(val port: Int, val code: String)
-
 /**
  * A computer, as the code on its setup page says: phoneCode() in pi-web's
- * packaging/phone-access/network.mjs. `text` is that without the login.
+ * packaging/phone-access/network.mjs. `text` is that without the login code.
+ * `gate` is the computer's port for this app, and `pin` its key (Gate.kt).
  */
-class Pairing private constructor(val text: String, val id: String, val name: String, val port: Int, login: Login?, val config: String) {
-    /** Gone once the computer has answered it. */
+class Pairing private constructor(val text: String, val id: String, val name: String, val port: Int, val pin: String, login: String?, private val gate: Int, private val network: String) {
+    /** The code's one-time login, gone once the computer has taken or refused it. */
     @Volatile var login = login
     val origin get() = "http://127.0.0.1:$port"
+
+    /** EasyTier's configuration, with the computer's gate at this phone's 127.0.0.1:`forward`. */
+    fun config(forward: Int) = "$network\n\n[[port_forward]]\nproto = \"tcp\"\nbind_addr = \"127.0.0.1:$forward\"\ndst_addr = \"$COMPUTER:$gate\"\n"
 
     companion object {
         fun parse(text: String): Pairing? = try {
             val code = JSONObject(text)
             fun JSONObject.match(key: String, pattern: String) = getString(key).also { require(Regex(pattern).matches(it)) { key } }
-            fun JSONObject.port() = getInt("port").also { require(it in 1024..65535) { "port" } }
-            require(code.getInt("piweb") == 1)
-            val login = code.optJSONObject("login")?.let { Login(it.port(), it.match("code", "[\\w-]{22}")) }
+            fun JSONObject.port(key: String) = getInt(key).also { require(it in 1024..65535) { key } }
+            require(code.getInt("piweb") == 2)
+            val login = if (code.has("login")) code.match("login", "[\\w-]{22}") else null
             code.remove("login")
             val nodes = code.getJSONArray("nodes").let { list -> List(list.length(), list::getString) }
             require(nodes.isNotEmpty() && nodes.all { Regex("[a-z]+://[a-z0-9.:\\[\\]-]+").matches(it) }) { "nodes" }
-            Pairing(code.toString(), code.match("id", "[0-9a-f]{12}"), code.match("name", ".{1,80}"), code.port(), login,
-                config(code.match("network", "[\\w-]{1,64}"), code.match("key", "[\\w-]{16,64}"), nodes, code.port()))
+            Pairing(code.toString(), code.match("id", "[0-9a-f]{12}"), code.match("name", ".{1,80}"), code.port("port"), code.match("pin", "[\\w-]{22}"), login,
+                code.port("gate"), config(code.match("network", "[\\w-]{1,64}"), code.match("key", "[\\w-]{16,64}"), nodes))
         } catch (_: JSONException) { null } catch (_: IllegalArgumentException) { null }
 
-        /** No network interface, nothing open to others, one forward from this phone's 127.0.0.1. */
-        private fun config(network: String, key: String, nodes: List<String>, port: Int) = """
+        /** No network interface, and nothing open to others. */
+        private fun config(network: String, key: String, nodes: List<String>) = """
             instance_name = "pi-web"
             hostname = "phone"
             dhcp = true
@@ -70,9 +70,7 @@ class Pairing private constructor(val text: String, val id: String, val name: St
 
             [flags]
             no_tun = true
-        """.trimIndent() + forward(port, port)
-
-        fun forward(from: Int, to: Int) = "\n\n[[port_forward]]\nproto = \"tcp\"\nbind_addr = \"127.0.0.1:$from\"\ndst_addr = \"$COMPUTER:$to\"\n"
+        """.trimIndent()
 
         /** COMPUTER_ADDRESS in the same file. */
         private const val COMPUTER = "10.177.170.1"
@@ -85,7 +83,7 @@ class Pairing private constructor(val text: String, val id: String, val name: St
  * coming back checks the connection and starts a new one when it is dead.
  */
 object Tunnel {
-    enum class Problem { NO_NODE, NO_COMPUTER }
+    enum class Problem { NO_NODE, NO_COMPUTER, STRANGER }
 
     private lateinit var app: Application
     private val worker = Executors.newSingleThreadExecutor()
@@ -94,6 +92,7 @@ object Tunnel {
     /** The network changed: whoever shows the page connects again at once. */
     var onNetworkChange: (() -> Unit)? = null
     private var running: String? = null
+    private var gate: Gate? = null
     private val request = AtomicInteger()
 
     /** Profiles belong to the main thread. */
@@ -125,7 +124,7 @@ object Tunnel {
             if (!current()) return@execute
             val start = SystemClock.elapsedRealtime()
             fun ms() = SystemClock.elapsedRealtime() - start
-            if (!fresh && !stale && running == pairing.config && answers(pairing, 2_500)) {
+            if (!fresh && !stale && running == pairing.text && answers(pairing, 2_500)) {
                 Log.i(TAG, "still connected, checked in ${ms()} ms")
                 if (current()) done(null)
                 return@execute
@@ -133,8 +132,9 @@ object Tunnel {
             stale = false
             try {
                 start(pairing)
-            } catch (error: RuntimeException) {
-                Log.e(TAG, "EasyTier did not start", error)
+            } catch (error: Exception) {
+                if (error !is RuntimeException && error !is IOException) throw error
+                Log.e(TAG, "the tunnel did not start", error)
                 Thread.sleep(3_000)
                 if (current()) done(Problem.NO_NODE)
                 return@execute
@@ -146,6 +146,12 @@ object Tunnel {
                     Log.i(TAG, "connected in ${ms()} ms")
                     pairing.login?.let { signIn(pairing, it) }
                     if (current()) done(null)
+                    return@execute
+                }
+                if (gate?.stranger == true) {
+                    Log.w(TAG, "another device answered in ${ms()} ms")
+                    Thread.sleep(3_000)
+                    if (current()) done(Problem.STRANGER)
                     return@execute
                 }
                 patience = (patience * 5 / 4).coerceAtMost(5_000)
@@ -171,42 +177,35 @@ object Tunnel {
     /** For a computer that was removed: nothing of it stays connected. */
     fun stop() {
         cancel()
-        worker.execute {
-            EasyTierJNI.stopAllInstances()
-            running = null
-        }
+        worker.execute { end() }
+    }
+
+    private fun end() {
+        gate?.close()
+        gate = null
+        EasyTierJNI.stopAllInstances()
+        running = null
     }
 
     private fun start(pairing: Pairing) {
-        EasyTierJNI.stopAllInstances()
-        running = null
-        // Only now does the sign-in's port need a way in; the next start is without.
-        val signIn = pairing.login?.let { loginForward(it) }
-        EasyTierJNI.runNetworkInstance(pairing.config + (signIn?.second ?: ""))
-        running = pairing.config
-        loginPort = signIn?.first
-    }
-
-    private var loginPort: Int? = null
-
-    private fun loginForward(login: Login): Pair<Int, String> {
-        val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
-        return port to Pairing.forward(port, login.port)
+        end()
+        val forward = Gate.freePort()
+        gate = Gate(pairing.port, forward, pairing.pin)
+        EasyTierJNI.runNetworkInstance(pairing.config(forward))
+        running = pairing.text
     }
 
     /** Trades the code for a session. Without one the page asks for the password, so nothing here is fatal. */
-    private fun signIn(pairing: Pairing, login: Login) {
-        val port = loginPort ?: return
-        loginPort = null
+    private fun signIn(pairing: Pairing, login: String) {
         try {
-            (URL("http://127.0.0.1:$port/").openConnection() as HttpURLConnection).run {
+            (gate ?: return).connection().run {
                 connectTimeout = 8_000
                 readTimeout = 8_000
                 requestMethod = "POST"
                 doOutput = true
-                outputStream.use { it.write(JSONObject().put("code", login.code).toString().toByteArray()) }
+                outputStream.use { it.write(JSONObject().put("code", login).toString().toByteArray()) }
                 Log.i(TAG, "sign-in answered $responseCode")
-                pairing.login = null
+                if (responseCode in listOf(200, 401)) pairing.login = null
                 if (responseCode != 200) return
                 val cookies = JSONObject(inputStream.bufferedReader().readText()).getJSONArray("cookies")
                 main.post {

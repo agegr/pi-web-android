@@ -6,7 +6,7 @@
 
 **[下载 APK](https://github.com/agegr/pi-web-android/releases/latest/download/pi-web-android.apk)**
 
-> **早期版本。** 需要带有**手机远程访问**的 Pi Web 桌面版（[agegr/pi-web#2361](https://github.com/agegr/pi-web/pull/2361)）。
+> **早期版本。** 需要带有**手机远程访问**的最新 Pi Web 桌面版（[agegr/pi-web#2361](https://github.com/agegr/pi-web/pull/2361)）。
 
 ## 使用
 
@@ -23,7 +23,7 @@
 
 - 应用内置 [EasyTier](https://github.com/EasyTier/EasyTier)，让手机和电脑直接连接并加密。它不占用 VPN，其他 VPN 应用可以照常使用。
 - Pi Web 出现在手机自己的 `http://127.0.0.1:<端口>`，由应用里的 WebView 显示。
-- 二维码里有内网密钥和一个只能用一次的登录码。密码不会离开电脑。
+- 二维码里有内网密钥、一个只能用一次的登录码，以及电脑的身份信息。应用会先核对电脑自己的密钥，再发送任何内容，所以别的设备拿到内网密钥也不能冒充它。密码不会离开电脑。
 - 每台电脑在手机上都是 `127.0.0.1`，所以各用一个独立的 WebView 配置。WebView 太旧、不支持这个功能时，切换后需要重新输入密码。
 - 电脑断开时，应用会提示，并自动重连。
 

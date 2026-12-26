@@ -7,6 +7,7 @@
     <string name="connecting">正在连接…</string>
     <string name="no_node">无法连接网络或节点。</string>
     <string name="no_computer">没有响应。请确认电脑已开机，并在 Pi Web 菜单中开启了“手机远程访问”。</string>
+    <string name="stranger">有其他设备冒充这台电脑，已拒绝连接。请在电脑上生成新密钥，再重新扫码。</string>
     <string name="retry">重试</string>
     <string name="saved">已保存到“下载”：%s</string>
     <string name="save_failed">下载失败</string>

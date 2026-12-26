@@ -8,26 +8,26 @@ import org.junit.Test
 
 /** The text is what phoneCode() in pi-web's packaging/phone-access/network.mjs writes. */
 class PairingTest {
-    private val code = """{"piweb":1,"id":"0123456789ab","name":"张三的 MacBook","network":"pi-web-0123456789abcdef","key":"a-secret-made-up-for-this-test","port":30141,""" +
-        """"nodes":["tcp://node.example.com:11010","udp://[2001:db8::1]:11010"],"login":{"port":50123,"code":"abcdefghijklmnopqrst_-"}}"""
+    private val code = """{"piweb":2,"id":"0123456789ab","name":"张三的 MacBook","network":"pi-web-0123456789abcdef","key":"a-secret-made-up-for-this-test","port":30141,"gate":20123,"pin":"C0mputers-own-key_1234",""" +
+        """"nodes":["tcp://node.example.com:11010","udp://[2001:db8::1]:11010"],"login":"abcdefghijklmnopqrst_-"}"""
 
     @Test fun readsTheComputerAndItsOneTimeLogin() {
         val computer = Pairing.parse(code)!!
         assertEquals("0123456789ab", computer.id)
         assertEquals("张三的 MacBook", computer.name)
         assertEquals("http://127.0.0.1:30141", computer.origin)
-        assertEquals(50123, computer.login!!.port)
-        assertEquals("abcdefghijklmnopqrst_-", computer.login!!.code)
+        assertEquals("C0mputers-own-key_1234", computer.pin)
+        assertEquals("abcdefghijklmnopqrst_-", computer.login)
         // Kept without it: the code is good once.
         assertFalse(computer.text.contains("login"))
         val kept = Pairing.parse(computer.text)!!
         assertNull(kept.login)
-        assertEquals(computer.config, kept.config)
+        assertEquals(computer.config(40000), kept.config(40000))
     }
 
     @Test fun connectsWithoutANetworkInterfaceAndOpensNothing() {
-        val lines = Pairing.parse(code)!!.config.lines()
-        for (line in listOf("listeners = []", "tcp_whitelist = [\"0\"]", "udp_whitelist = [\"0\"]", "no_tun = true", "bind_addr = \"127.0.0.1:30141\"", "dst_addr = \"10.177.170.1:30141\"",
+        val lines = Pairing.parse(code)!!.config(40000).lines()
+        for (line in listOf("listeners = []", "tcp_whitelist = [\"0\"]", "udp_whitelist = [\"0\"]", "no_tun = true", "bind_addr = \"127.0.0.1:40000\"", "dst_addr = \"10.177.170.1:20123\"",
             "peer = [{ uri = \"tcp://node.example.com:11010\" }, { uri = \"udp://[2001:db8::1]:11010\" }]")) assertTrue(line, line in lines)
     }
 
@@ -35,7 +35,8 @@ class PairingTest {
         fun refused(old: String, new: String) = assertNull(new, Pairing.parse(code.replace(old, new).also { check(it != code) }))
         assertNull(Pairing.parse("https://example.com"))
         assertNull(Pairing.parse("{}"))
-        refused("\"piweb\":1", "\"piweb\":2")
+        refused("\"piweb\":2", "\"piweb\":1")
+        refused("\"pin\":\"C0mputers-own-key_1234\",", "")
         refused("30141", "80")
         refused("a-secret-made-up-for-this-test", "")
         // Nothing gets out of its place in the configuration.

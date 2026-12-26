@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
     /** The app's one screen, the list of computers, over the page. */
     private var screen: View? = null
     /** What the list says of the current computer. */
-    private enum class State { IDLE, CONNECTING, NO_NODE, NO_COMPUTER }
+    private enum class State { IDLE, CONNECTING, NO_NODE, NO_COMPUTER, STRANGER }
     private var state = State.IDLE
     /** Where the current computer's page is in the list. */
     private var place: View? = null
@@ -176,7 +176,7 @@ class MainActivity : ComponentActivity() {
         if (overPage) root.postDelayed(notice, if (again) 0 else 1_500) else if (!again) showList(State.CONNECTING)
         Tunnel.connect(pairing, fresh) { problem -> whileStarted {
             // Answered just as the user went elsewhere.
-            if (listing || pairing.config != Computers.current?.config) return@whileStarted
+            if (listing || pairing.text != Computers.current?.text) return@whileStarted
             if (problem == null) {
                 Log.i(TAG, "usable after ${SystemClock.elapsedRealtime() - since} ms")
                 // What the page asked for in the meantime hangs in the tunnel for
@@ -186,7 +186,7 @@ class MainActivity : ComponentActivity() {
                 showPage(pairing)
                 root.postDelayed(watch, WATCH_MS)
             } else {
-                if (!overPage) showList(if (problem == Tunnel.Problem.NO_NODE) State.NO_NODE else State.NO_COMPUTER)
+                if (!overPage) showList(State.valueOf(problem.name))
                 connect(pairing, again = true)
             }
         } }
@@ -419,7 +419,7 @@ class MainActivity : ComponentActivity() {
                 addView(label(R.string.connecting, 13f, R.color.text).apply { gravity = Gravity.CENTER })
                 action(R.string.stop) { showComputers() }
             } else {
-                addView(label(if (state == State.NO_NODE) R.string.no_node else R.string.no_computer, 13f, R.color.text).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) })
+                addView(label(when (state) { State.NO_NODE -> R.string.no_node; State.STRANGER -> R.string.stranger; else -> R.string.no_computer }, 13f, R.color.text).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) })
                 action(R.string.retry) { connect(computer, fresh = true) }
             }
         }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))

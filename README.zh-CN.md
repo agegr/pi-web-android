@@ -4,7 +4,9 @@
 
 在任何网络下，用安卓手机打开家里的 [Pi Web](https://github.com/agegr/pi-web)。扫一次码就行，不用注册账号、不占用 VPN，也不用配置 HTTPS。
 
-> **早期版本。** 目前还没有正式发布，并且需要带有**手机远程访问**的 Pi Web 桌面版（[agegr/pi-web#2361](https://github.com/agegr/pi-web/pull/2361)）。
+**[下载 APK](https://github.com/agegr/pi-web-android/releases/latest/download/pi-web-android.apk)**
+
+> **早期版本。** 需要带有**手机远程访问**的 Pi Web 桌面版（[agegr/pi-web#2361](https://github.com/agegr/pi-web/pull/2361)）。
 
 ## 使用
 

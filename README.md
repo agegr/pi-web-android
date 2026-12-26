@@ -4,7 +4,9 @@
 
 Opens [Pi Web](https://github.com/agegr/pi-web) at home from an Android phone, on any network. Scan a code once; no account, no VPN, no HTTPS setup.
 
-> **Early version.** There is no release yet, and it needs a desktop app of Pi Web with **Phone Access from Anywhere** ([agegr/pi-web#2361](https://github.com/agegr/pi-web/pull/2361)).
+**[Download the APK](https://github.com/agegr/pi-web-android/releases/latest/download/pi-web-android.apk)**
+
+> **Early version.** It needs a desktop app of Pi Web with **Phone Access from Anywhere** ([agegr/pi-web#2361](https://github.com/agegr/pi-web/pull/2361)).
 
 ## Use
 

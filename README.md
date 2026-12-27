@@ -15,7 +15,9 @@ Opens [Pi Web](https://github.com/agegr/pi-web) at home from an Android phone, o
 
 The app connects, signs in and shows Pi Web. The pages come from the computer, so updating Pi Web there is enough.
 
-Scan another computer's code to add it. To switch, hold the app's icon, or go back from the page: each computer has a card with its page as last seen, kept on the phone only. There you open, remove and add computers. One is connected at a time, and each keeps its own sign-in.
+Scan another computer's code to add it. To switch, hold the app's icon, or go back from the page: each computer has a card with its page as last seen, kept on the phone only. There you open, remove and add computers. Each keeps its own sign-in, and the last three stay connected while the app is open, so switching back takes no time.
+
+Android freezes apps in the background, so coming back can take a moment to reconnect. **Stay Connected in the Background**, below the computers and off at first, prevents that with a notification. Some phones also need the app allowed to run in the background in their own battery settings.
 
 It needs Android 10 or later on a 64-bit ARM phone.
 
@@ -26,6 +28,7 @@ It needs Android 10 or later on a 64-bit ARM phone.
 - The code holds the network's key, a login code that works once, and which computer it is. The app checks the computer's own key before it sends anything, so another device with the network's key cannot take its place. The password never leaves the computer.
 - Each computer has a WebView profile of its own, since all of them are `127.0.0.1` here. An old WebView without profiles asks for the password after a switch.
 - When the computer goes away, the app says so and reconnects by itself.
+- EasyTier has [one change](scripts/easytier.patch): a new connection looks for the computer twice a second at first instead of every five seconds, and asks again after one second when a question got lost.
 
 Some pairs of networks allow no direct connection; the app then cannot connect. There are no notifications yet.
 

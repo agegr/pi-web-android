@@ -22,13 +22,21 @@ class PairingTest {
         assertFalse(computer.text.contains("login"))
         val kept = Pairing.parse(computer.text)!!
         assertNull(kept.login)
-        assertEquals(computer.config(40000), kept.config(40000))
+        assertEquals(computer.config("a", 40000, "10.177.1.2"), kept.config("a", 40000, "10.177.1.2"))
     }
 
     @Test fun connectsWithoutANetworkInterfaceAndOpensNothing() {
-        val lines = Pairing.parse(code)!!.config(40000).lines()
-        for (line in listOf("listeners = []", "tcp_whitelist = [\"0\"]", "udp_whitelist = [\"0\"]", "no_tun = true", "bind_addr = \"127.0.0.1:40000\"", "dst_addr = \"10.177.170.1:20123\"",
+        val lines = Pairing.parse(code)!!.config("pi-web-1", 40000).lines()
+        for (line in listOf("instance_name = \"pi-web-1\"", "dhcp = false", "listeners = []", "tcp_whitelist = [\"0\"]", "udp_whitelist = [\"0\"]", "no_tun = true", "bind_addr = \"127.0.0.1:40000\"", "dst_addr = \"10.177.170.1:20123\"",
             "peer = [{ uri = \"tcp://node.example.com:11010\" }, { uri = \"udp://[2001:db8::1]:11010\" }]")) assertTrue(line, line in lines)
+    }
+
+    /** The computer and the phones of the EasyTier app are in 10.177.170.0/24. */
+    @Test fun picksAnAddressNobodyElseHas() {
+        val computer = Pairing.parse(code)!!
+        val addresses = List(2_000) { Regex("ipv4 = \"10\\.177\\.(\\d+)\\.(\\d+)/16\"").find(computer.config("a", 40000))!!.groupValues.drop(1).map(String::toInt) }
+        assertTrue(addresses.all { (net, host) -> net in 0..169 && host in 1..254 })
+        assertTrue(addresses.distinct().size > 1_800)
     }
 
     @Test fun refusesWhatPiWebDoesNotWrite() {

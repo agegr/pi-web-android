@@ -29,7 +29,7 @@ jobs:
         id: native
         with:
           path: app/src/main/jniLibs
-          key: native-${{ hashFiles('scripts/build-native.sh') }}
+          key: native-${{ hashFiles('scripts/build-native.sh', 'scripts/easytier.patch') }}
       - name: Build EasyTier
         if: steps.native.outputs.cache-hit != 'true'
         run: |

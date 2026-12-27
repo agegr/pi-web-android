@@ -1,5 +1,6 @@
 package io.github.agegr.piweb
 
+import android.Manifest
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -7,6 +8,7 @@ import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -19,12 +21,15 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
 import android.view.Gravity
@@ -49,6 +54,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -142,8 +148,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        KeepService.stop(this)
         if (!listing) resume()
-        Tunnel.onNetworkChange = { runOnUiThread { if (!listing) Computers.current?.let { connect(it, again = screen != null) } } }
+        Tunnel.onNetworkChange = { whileStarted { if (!listing) Computers.current?.let { connect(it, again = screen != null) } } }
     }
 
     override fun onPause() {
@@ -153,6 +160,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        // Android cannot freeze the app now: the page stays connected.
+        val computer = Computers.current
+        if (Computers.keep && web != null && !listing && computer != null && !isFinishing && KeepService.start(this, computer)) return Tunnel.keepOnly(computer)
         Tunnel.onNetworkChange = null
         root.removeCallbacks(watch)
         root.removeCallbacks(notice)
@@ -179,12 +189,13 @@ class MainActivity : ComponentActivity() {
             if (listing || pairing.text != Computers.current?.text) return@whileStarted
             if (problem == null) {
                 Log.i(TAG, "usable after ${SystemClock.elapsedRealtime() - since} ms")
-                // What the page asked for in the meantime hangs in the tunnel for
-                // up to a minute. Ended, the page asks again at once.
-                if (overPage && notice.shown) web?.evaluateJavascript("window.stop()", null)
                 notice.hide()
                 showPage(pairing)
-                root.postDelayed(watch, WATCH_MS)
+                KeepService.connected = true
+                root.postDelayed(watch, watchMs)
+            } else if (!started) {
+                // Until the network changes or the user is back: trying on costs battery.
+                KeepService.connected = false
             } else {
                 if (!overPage) showList(State.valueOf(problem.name))
                 connect(pairing, again = true)
@@ -192,16 +203,19 @@ class MainActivity : ComponentActivity() {
         } }
     }
 
-    private fun whileStarted(action: () -> Unit) = runOnUiThread {
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) action()
-    }
+    private val started get() = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+    private val watchMs get() = if (started) WATCH_MS else 60_000L
 
-    /** While the page is in view: notices a computer that went away. */
+    /** Also in the background, while the user has it stay connected there. */
+    private fun whileStarted(action: () -> Unit) = runOnUiThread { if (started || KeepService.running) action() }
+
+    /** Notices a computer that went away. */
     private val watch = object : Runnable {
         override fun run() {
             val pairing = Computers.current ?: return
+            if (!started && !KeepService.running) return
             Tunnel.check(pairing) { alive -> whileStarted {
-                if (alive) root.postDelayed(this, WATCH_MS) else connect(pairing, again = true)
+                if (alive) root.postDelayed(this, watchMs) else connect(pairing, again = true)
             } }
         }
     }
@@ -278,7 +292,7 @@ class MainActivity : ComponentActivity() {
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(label(R.string.app_name, 22f, R.color.text).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
-                addView(label(R.string.computers, 13f, R.color.muted))
+                addView(label("app v${packageManager.getPackageInfo(packageName, 0).versionName}", 12f, R.color.muted).apply { typeface = Typeface.MONOSPACE })
             })
         })
         fun add(view: View, height: Int, top: Int) = column.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, height).apply { topMargin = dp(top) })
@@ -292,6 +306,7 @@ class MainActivity : ComponentActivity() {
             }
         }, WRAP_CONTENT, if (pair[0] === computers[0]) 24 else 16)
         add(scanButton(), dp(48), 22)
+        if (computers.isNotEmpty()) add(keepSwitch(), dp(48), 10)
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             isClickable = true
@@ -364,6 +379,29 @@ class MainActivity : ComponentActivity() {
         addView(ImageView(context).apply { setImageResource(R.drawable.ic_scan) }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8) })
         addView(label(R.string.scan, 15f, R.color.accent_contrast).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
         button(::scan)
+    }
+
+    private fun keepSwitch() = Switch(this).apply {
+        setText(R.string.keep)
+        textSize = 15f
+        setTextColor(getColor(R.color.text))
+        setPadding(dp(2), 0, dp(2), 0)
+        isChecked = Computers.keep
+        setOnCheckedChangeListener { _, on ->
+            Computers.keep = on
+            if (!on) return@setOnCheckedChangeListener
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            else askForBattery()
+        }
+    }
+
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { askForBattery() }
+
+    /** Saving battery, Android cuts off an app whose screen has been off for a while, unless the user lets this one be. */
+    @SuppressLint("BatteryLife")
+    private fun askForBattery() {
+        if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) return
+        runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
     }
 
     override fun onConfigurationChanged(config: Configuration) {
@@ -506,9 +544,9 @@ class MainActivity : ComponentActivity() {
                 Computers.remove(computer)
                 if (current) {
                     closePage()
-                    Tunnel.stop()
                     showComputers()
                 } else showList(state)
+                Tunnel.remove(computer)
             }.show()
     }
 
@@ -652,6 +690,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        KeepService.stop(this)
         motion?.end()
         web?.destroy()
         super.onDestroy()

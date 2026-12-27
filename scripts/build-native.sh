@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds EasyTier's own Android library, unmodified, into app/src/main/jniLibs.
+# Builds EasyTier's own Android library, with easytier.patch, into app/src/main/jniLibs.
 #
 # Needs rustup, cargo-ndk, protoc and, in ANDROID_NDK_HOME, NDK 26.0.10792818.
 set -euo pipefail
@@ -15,6 +15,9 @@ if [ "$(git -C "$source" rev-parse HEAD 2>/dev/null || true)" != "$commit" ]; th
   git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$version" https://github.com/EasyTier/EasyTier.git "$source"
 fi
 [ "$(git -C "$source" rev-parse HEAD)" = "$commit" ] || { echo "EasyTier $version is not $commit" >&2; exit 1; }
+# A new connection finds the computer in about a second, not in five.
+git -C "$source" checkout --quiet -- .
+git -C "$source" apply "$root/scripts/easytier.patch"
 
 # The app calls the library through this file of EasyTier's.
 cmp "$source/easytier-contrib/easytier-android-jni/kotlin/com/easytier/jni/EasyTierJNI.kt" "$root/app/src/main/java/com/easytier/jni/EasyTierJNI.kt"

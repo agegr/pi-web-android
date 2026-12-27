@@ -25,6 +25,11 @@ object Computers {
     /** The one used last. */
     val current get() = all.find { it.id == used } ?: all.firstOrNull()
 
+    /** Stay connected in the background. */
+    var keep
+        get() = prefs.getBoolean("keep", false)
+        set(on) = prefs.edit().putBoolean("keep", on).apply()
+
     fun init(application: Application) {
         app = application
         all = JSONArray(prefs.getString("computers", "[]")).let { list -> List(list.length(), list::getString) }.mapNotNull(Pairing::parse)

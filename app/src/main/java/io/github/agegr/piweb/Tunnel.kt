@@ -11,10 +11,12 @@ import com.easytier.jni.EasyTierJNI
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
 
 const val TAG = "PiWeb"
 
@@ -37,8 +39,13 @@ class Pairing private constructor(val text: String, val id: String, val name: St
     @Volatile var login = login
     val origin get() = "http://127.0.0.1:$port"
 
-    /** EasyTier's configuration, with the computer's gate at this phone's 127.0.0.1:`forward`. */
-    fun config(forward: Int) = "$network\n\n[[port_forward]]\nproto = \"tcp\"\nbind_addr = \"127.0.0.1:$forward\"\ndst_addr = \"$COMPUTER:$gate\"\n"
+    /**
+     * EasyTier's configuration, with the computer's gate at this phone's
+     * 127.0.0.1:`forward`. The address in the network is one of 65,000, picked
+     * here, which is faster than having EasyTier find a free one.
+     */
+    fun config(instance: String, forward: Int, address: String = "10.177.${Random.nextInt(170)}.${Random.nextInt(1, 255)}") =
+        "instance_name = \"$instance\"\nipv4 = \"$address/16\"\n$network\n\n[[port_forward]]\nproto = \"tcp\"\nbind_addr = \"127.0.0.1:$forward\"\ndst_addr = \"$COMPUTER:$gate\"\n"
 
     companion object {
         fun parse(text: String): Pairing? = try {
@@ -56,9 +63,8 @@ class Pairing private constructor(val text: String, val id: String, val name: St
 
         /** No network interface, and nothing open to others. */
         private fun config(network: String, key: String, nodes: List<String>) = """
-            instance_name = "pi-web"
             hostname = "phone"
-            dhcp = true
+            dhcp = false
             listeners = []
             tcp_whitelist = ["0"]
             udp_whitelist = ["0"]
@@ -77,13 +83,47 @@ class Pairing private constructor(val text: String, val id: String, val name: St
     }
 }
 
+/** One EasyTier of its own, to one computer. */
+private class Link(val pairing: Pairing) {
+    private val name = "pi-web-${count.incrementAndGet()}"
+    val line: Line
+
+    init {
+        val forward = freePort()
+        line = Line(forward, pairing.pin)
+        EasyTierJNI.runNetworkInstance(pairing.config(name, forward))
+    }
+
+    /** EasyTier takes 3 s for this, which nobody waits for. */
+    fun end() = pool.execute {
+        try { EasyTierJNI.deleteNetworkInstance(name) } catch (error: RuntimeException) { Log.w(TAG, "$name did not end", error) }
+    }
+
+    /** How many others this phone has a connection to over it, the nodes included. */
+    fun peers() = try {
+        val info = JSONObject(EasyTierJNI.collectNetworkInfos(16) ?: "{}").getJSONObject("map").optJSONObject(name)
+        Regex("\"conn_id\"").findAll(info?.toString().orEmpty()).count()
+    } catch (_: Exception) { 0 }
+
+    private companion object { val count = AtomicInteger() }
+}
+
 /**
- * EasyTier inside this process: no VPN, so other VPN apps stay connected. It
+ * EasyTier inside this process: no VPN, so other VPN apps stay connected. The
+ * computers used last stay connected, so going back to one takes no time. It
  * runs while the process does; Android may freeze that in the background, so
- * coming back checks the connection and starts a new one when it is dead.
+ * coming back checks the connection and starts a new one next to it.
  */
 object Tunnel {
     enum class Problem { NO_NODE, NO_COMPUTER, STRANGER }
+
+    /** How many computers stay connected. */
+    private const val KEPT = 3
+    /** What an earlier connection gets to answer before a new one starts too. */
+    private const val HEAD_START = 400L
+    /** When a second new one starts: now and then the first gets nowhere. */
+    private const val SECOND = 3_000L
+    private const val PATIENCE = 30_000L
 
     private lateinit var app: Application
     private val worker = Executors.newSingleThreadExecutor()
@@ -91,8 +131,12 @@ object Tunnel {
     @Volatile private var stale = false
     /** The network changed: whoever shows the page connects again at once. */
     var onNetworkChange: (() -> Unit)? = null
-    private var running: String? = null
-    private var gate: Gate? = null
+    /** The worker's own; the one used last is the last. */
+    private val links = mutableListOf<Link>()
+    /** The one the page uses. */
+    @Volatile private var active: Link? = null
+    /** By port: computers can have the same. */
+    private val gates = mutableMapOf<Int, Gate>()
     private val request = AtomicInteger()
 
     /** Profiles belong to the main thread. */
@@ -124,81 +168,116 @@ object Tunnel {
             if (!current()) return@execute
             val start = SystemClock.elapsedRealtime()
             fun ms() = SystemClock.elapsedRealtime() - start
-            if (!fresh && !stale && running == pairing.text && answers(pairing, 2_500)) {
-                Log.i(TAG, "still connected, checked in ${ms()} ms")
-                if (current()) done(null)
-                return@execute
+            if (stale) {
+                stale = false
+                end { true }
             }
-            stale = false
-            try {
-                start(pairing)
-            } catch (error: Exception) {
-                if (error !is RuntimeException && error !is IOException) throw error
-                Log.e(TAG, "the tunnel did not start", error)
-                Thread.sleep(3_000)
-                if (current()) done(Problem.NO_NODE)
-                return@execute
-            }
-            // A try made before the way there exists hangs, so the first ones are short.
-            var patience = 700
-            while (ms() < 30_000 && current()) {
-                if (answers(pairing, patience)) {
-                    Log.i(TAG, "connected in ${ms()} ms")
-                    pairing.login?.let { signIn(pairing, it) }
-                    if (current()) done(null)
-                    return@execute
+            end { it.pairing.id == pairing.id && (fresh || it.pairing.text != pairing.text) }
+            val old = links.find { it.pairing.id == pairing.id }
+
+            // All of them try; the first that answers stays.
+            val tries = mutableListOf<Link>()
+            val answered = LinkedBlockingQueue<Link>()
+            val over = AtomicBoolean()
+            fun enter(link: Link) {
+                tries += link
+                pool.execute {
+                    // A try made before the way there exists hangs, so the next does not wait for it.
+                    while (!over.get() && current() && !link.line.stranger) {
+                        pool.execute { if (link.line.answers(pairing.port, 5_000)) answered.put(link) }
+                        Thread.sleep(if (ms() < 10_000) 400 else 1_000)
+                    }
                 }
-                if (gate?.stranger == true) {
-                    Log.w(TAG, "another device answered in ${ms()} ms")
-                    Thread.sleep(3_000)
-                    if (current()) done(Problem.STRANGER)
-                    return@execute
-                }
-                patience = (patience * 5 / 4).coerceAtMost(5_000)
-                Thread.sleep(100)
             }
-            if (!current()) return@execute
-            Log.w(TAG, "no answer in ${ms()} ms")
-            done(if (peers() == 0) Problem.NO_NODE else Problem.NO_COMPUTER)
+            old?.let(::enter)
+            var next = if (old == null) 0 else HEAD_START
+            var winner: Link? = null
+            var problem: Problem? = null
+            while (winner == null && problem == null && current()) {
+                val new = tries.filter { it !== old }
+                if (new.isNotEmpty() && new.all { it.line.stranger }) problem = Problem.STRANGER
+                else if (ms() >= PATIENCE) problem = if (tries.all { it.peers() == 0 }) Problem.NO_NODE else Problem.NO_COMPUTER
+                else if (new.size < 2 && ms() >= next) {
+                    next = ms() + SECOND
+                    try {
+                        enter(Link(pairing).also(links::add))
+                    } catch (error: Exception) {
+                        if (error !is RuntimeException && error !is IOException) throw error
+                        Log.e(TAG, "the tunnel did not start", error)
+                        problem = Problem.NO_NODE
+                    }
+                } else winner = answered.poll(50, TimeUnit.MILLISECONDS)
+            }
+            over.set(true)
+            // Cancelled, the newest goes on connecting, for when the user comes back.
+            val stays = winner ?: if (problem == null) tries.lastOrNull() else null
+            if (winner != null) try {
+                show(winner)
+            } catch (error: IOException) {
+                Log.e(TAG, "port ${pairing.port} is taken", error)
+                problem = Problem.NO_NODE
+            }
+            end { it in tries && it !== stays }
+            while (links.size > KEPT) end { it === links[0] }
+            if (problem != null) {
+                Log.w(TAG, "$problem after ${ms()} ms")
+                // At once would look as if nothing was tried.
+                while (ms() < 3_000 && current()) Thread.sleep(50)
+            } else if (winner != null) {
+                Log.i(TAG, "connected in ${ms()} ms, ${if (winner === old) "still" else "new ${tries.filter { it !== old }.indexOf(winner) + 1}"}; ${links.size} kept")
+                pairing.login?.let { signIn(pairing, it, winner.line) }
+            }
+            if (current()) done(problem)
+        }
+    }
+
+    /** The page's port leads to this one from now on. */
+    private fun show(link: Link) {
+        links.remove(link)
+        links.add(link)
+        val gate = gates.getOrPut(link.pairing.port) { Gate(link.pairing.port) }
+        for (other in gates.values - gate) other.line = null
+        gate.line = link.line
+        active = link
+    }
+
+    private fun end(which: (Link) -> Boolean) {
+        val ended = links.filter(which)
+        links -= ended.toSet()
+        ended.forEach(Link::end)
+        if (active in ended) {
+            active = null
+            gates.values.forEach { it.line = null }
         }
     }
 
     /** Whether Pi Web still answers; patient, since a busy or slow line is no lost one. */
     fun check(pairing: Pairing, done: (Boolean) -> Unit) {
         val mine = request.get()
-        worker.execute {
-            val alive = mine == request.get() && (answers(pairing, 5_000) || answers(pairing, 5_000))
+        val link = active
+        pool.execute {
+            val alive = link != null && link.pairing.id == pairing.id && (link.line.answers(pairing.port, 5_000) || link.line.answers(pairing.port, 5_000))
             if (mine == request.get()) done(alive)
         }
     }
 
     fun cancel() { request.incrementAndGet() }
 
-    /** For a computer that was removed: nothing of it stays connected. */
+    /** Nothing of a computer that was removed stays connected. */
+    fun remove(computer: Pairing) { worker.execute { end { it.pairing.id == computer.id } } }
+
+    /** In the background one is enough. */
+    fun keepOnly(computer: Pairing) { worker.execute { end { it.pairing.id != computer.id } } }
+
     fun stop() {
         cancel()
-        worker.execute { end() }
-    }
-
-    private fun end() {
-        gate?.close()
-        gate = null
-        EasyTierJNI.stopAllInstances()
-        running = null
-    }
-
-    private fun start(pairing: Pairing) {
-        end()
-        val forward = Gate.freePort()
-        gate = Gate(pairing.port, forward, pairing.pin)
-        EasyTierJNI.runNetworkInstance(pairing.config(forward))
-        running = pairing.text
+        worker.execute { end { true } }
     }
 
     /** Trades the code for a session. Without one the page asks for the password, so nothing here is fatal. */
-    private fun signIn(pairing: Pairing, login: String) {
+    private fun signIn(pairing: Pairing, login: String, line: Line) {
         try {
-            (gate ?: return).connection().run {
+            line.connection().run {
                 connectTimeout = 8_000
                 readTimeout = 8_000
                 requestMethod = "POST"
@@ -219,18 +298,4 @@ object Tunnel {
             Log.w(TAG, "sign-in", error)
         }
     }
-
-    private fun answers(pairing: Pairing, timeout: Int) = try {
-        (URL("${pairing.origin}/login").openConnection() as HttpURLConnection).run {
-            connectTimeout = timeout
-            readTimeout = timeout
-            instanceFollowRedirects = false
-            try { responseCode in 200..399 } finally { disconnect() }
-        }
-    } catch (_: Exception) { false }
-
-    /** How many others this phone has a connection to, the nodes included. */
-    private fun peers() = try {
-        JSONObject(EasyTierJNI.collectNetworkInfos(4) ?: "{}").toString().let { Regex("\"conn_id\"").findAll(it).count() }
-    } catch (_: Exception) { 0 }
 }

@@ -340,7 +340,7 @@ class MainActivity : ComponentActivity() {
         motion?.end()
         val page = web
         val card = place
-        if (page != null && card != null && opening && card.isLaidOut && ValueAnimator.areAnimatorsEnabled()) {
+        if (page != null && page.isLaidOut && card != null && opening && card.isLaidOut && ValueAnimator.areAnimatorsEnabled()) {
             page.bringToFront()
             morph(page, card, opening = true) { root.removeView(list) }
         } else root.removeView(list)

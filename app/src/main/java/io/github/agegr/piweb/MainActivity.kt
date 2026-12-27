@@ -67,6 +67,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnLayout
 import androidx.lifecycle.Lifecycle
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import java.net.HttpURLConnection
@@ -577,6 +579,8 @@ class MainActivity : ComponentActivity() {
             view.webChromeClient = Chrome(pairing)
             view.setDownloadListener { url, agent, disposition, _, _ -> download(pairing, url, agent, disposition) }
             view.setBackgroundColor(Color.TRANSPARENT)
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
+                WebViewCompat.addDocumentStartJavaScript(view, NO_SERVICE_WORKER, setOf(pairing.origin))
             root.addView(view, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             view.loadUrl(pairing.origin)
             return
@@ -698,6 +702,21 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val WATCH_MS = 10_000L
+        /**
+         * Pi Web's service worker fetches its page. In a profile of its own (Computers.kt), WebView
+         * 159 at times leaves the session's cookie out of what a service worker fetches: the login page
+         * came back after the right password. The app has no use for one, since it says itself when the
+         * computer is away. One from before goes, and the page it brought loads again.
+         */
+        private const val NO_SERVICE_WORKER = """
+            if (navigator.serviceWorker) {
+                const workers = navigator.serviceWorker, fetched = !!workers.controller;
+                ServiceWorkerContainer.prototype.register = () => new Promise(() => {});
+                workers.getRegistrations().then((all) => Promise.all(all.map((one) => one.unregister()))).then((gone) => {
+                    if (fetched && gone.includes(true) && window === top) location.reload();
+                });
+            }
+        """
         const val COMPUTERS = "io.github.agegr.piweb.COMPUTERS"
         const val OPEN = "io.github.agegr.piweb.OPEN"
         const val COMPUTER = "computer"

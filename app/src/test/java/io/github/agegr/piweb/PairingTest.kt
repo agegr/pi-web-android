@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.json.JSONObject
 import org.junit.Test
 
 /** The text is what phoneCode() in pi-web's packaging/phone-access/network.mjs writes. */
@@ -58,5 +59,19 @@ class PairingTest {
         val list = emptyList<Pairing>().with(computer("000000000001")).with(computer("000000000002"))
         assertEquals(listOf("000000000001", "000000000002"), list.map { it.id })
         assertEquals(listOf(30200, 30141), list.with(computer("000000000001", 30200)).map { it.port })
+    }
+
+    /** Shortened from what EasyTier 2.7.2 reports. */
+    @Test fun knowsHowFarAConnectionHasCome() {
+        val events = """"events":["{\"event\":{\"PeerConnAdded\":{\"conn_id\":\"1\"}}}"]"""
+        val node = """{"peer_id":1,"cost":1,"hostname":"PublicServer"}"""
+        val phone = """{"peer_id":2,"ipv4_addr":{"address":{"addr":179392417},"network_length":16}}"""
+        val computer = """{"peer_id":3,"ipv4_addr":{"address":{"addr":179415553},"network_length":24}}"""
+        val peers = """"peers":[{"peer_id":1,"conns":[{"conn_id":"1"}]}]"""
+        fun step(info: String) = Step.of(JSONObject("{$info}"))
+        assertEquals(Step.NODE, Step.of(null))
+        assertEquals(Step.NODE, step(""""running":true,$events"""))
+        assertEquals(Step.COMPUTER, step("$peers,\"routes\":[$node,$phone]"))
+        assertEquals(Step.ANSWER, step("$peers,\"routes\":[$node,$phone,$computer]"))
     }
 }

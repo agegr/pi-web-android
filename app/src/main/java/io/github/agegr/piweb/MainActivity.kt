@@ -82,6 +82,9 @@ class MainActivity : ComponentActivity() {
     /** What the list says of the current computer. */
     private enum class State { IDLE, CONNECTING, NO_NODE, NO_COMPUTER, STRANGER }
     private var state = State.IDLE
+    private var step = Step.NODE
+    /** What the current computer's card says while it connects. */
+    private var progress: TextView? = null
     /** Where the current computer's page is in the list. */
     private var place: View? = null
     private var motion: ValueAnimator? = null
@@ -183,16 +186,18 @@ class MainActivity : ComponentActivity() {
     private fun connect(pairing: Pairing, fresh: Boolean = false, again: Boolean = false) {
         val since = SystemClock.elapsedRealtime()
         root.removeCallbacks(watch)
+        reach(Step.NODE)
         // A page that is there stays in view, under a notice should it take longer.
         val overPage = web != null && !pageFailed && !fresh && screen == null
         if (overPage) root.postDelayed(notice, if (again) 0 else 1_500) else if (!again) showList(State.CONNECTING)
-        Tunnel.connect(pairing, fresh) { problem -> whileStarted {
+        Tunnel.connect(pairing, fresh, { now -> whileStarted { if (!listing && pairing.text == Computers.current?.text) reach(now) } }) { problem -> whileStarted {
             // Answered just as the user went elsewhere.
             if (listing || pairing.text != Computers.current?.text) return@whileStarted
             if (problem == null) {
                 Log.i(TAG, "usable after ${SystemClock.elapsedRealtime() - since} ms")
-                notice.hide()
+                reach(Step.ANSWER)
                 showPage(pairing)
+                notice.done()
                 KeepService.connected = true
                 root.postDelayed(watch, watchMs)
             } else if (!started) {
@@ -204,6 +209,14 @@ class MainActivity : ComponentActivity() {
             }
         } }
     }
+
+    private fun reach(now: Step) {
+        step = now
+        progress?.setText(progressText)
+        notice.update()
+    }
+
+    private val progressText get() = when (step) { Step.NODE -> R.string.step_node; Step.COMPUTER -> R.string.step_computer; Step.ANSWER -> R.string.step_page }
 
     private val started get() = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
     private val watchMs get() = if (started) WATCH_MS else 60_000L
@@ -222,27 +235,56 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The strip above the page that says it is cut off. */
+    /** The strip above the page that says it is cut off, how the way back is going, and that it is there again. */
     private inner class Notice : Runnable {
-        private var view: View? = null
+        private var view: LinearLayout? = null
+        /** The page is there again, which the strip says for a moment. */
+        private var over = false
+        private val leave = Runnable {
+            view?.let { strip -> strip.animate().alpha(0f).setDuration(200).withEndAction { root.removeView(strip) } }
+            view = null
+        }
         val shown get() = view != null
 
         override fun run() {
-            if (shown || screen != null) return
-            val strip = label(R.string.reconnecting, 13f, R.color.accent_contrast).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(16), dp(7), dp(16), dp(7))
+            if (screen != null || shown && !over) return
+            hide()
+            view = LinearLayout(this@MainActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(7), dp(16), dp(7))
                 background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(getColor(R.color.accent)) }
                 elevation = dp(4).toFloat()
-            }
-            view = strip
-            root.addView(strip, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(52) })
+                addView(ProgressBar(context).apply { indeterminateTintList = ColorStateList.valueOf(getColor(R.color.accent_contrast)) }, LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(8) })
+                addView(label(text, 13f, R.color.accent_contrast).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE })
+                alpha = 0f
+                animate().alpha(1f).duration = 200
+            }.also { root.addView(it, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(52) }) }
+        }
+
+        private val text get() = when (step) { Step.NODE -> R.string.reconnecting; Step.COMPUTER -> R.string.step_computer; Step.ANSWER -> R.string.step_answer }
+
+        fun update() {
+            if (!over) (view?.getChildAt(1) as TextView?)?.setText(text)
+        }
+
+        /** Says so only if it said before that the connection was lost. */
+        fun done() {
+            root.removeCallbacks(this)
+            val strip = view ?: return
+            if (over) return
+            over = true
+            strip.getChildAt(0).visibility = View.GONE
+            (strip.getChildAt(1) as TextView).setText(R.string.reconnected)
+            (strip.background as GradientDrawable).setColor(getColor(R.color.success))
+            root.postDelayed(leave, 1_500)
         }
 
         fun hide() {
             root.removeCallbacks(this)
+            root.removeCallbacks(leave)
             view?.let(root::removeView)
             view = null
+            over = false
         }
     }
     private val notice = Notice()
@@ -283,6 +325,7 @@ class MainActivity : ComponentActivity() {
     private fun showList(now: State, closing: Boolean = false) {
         motion?.end()
         place = null
+        progress = null
         state = now
         val computers = Computers.all
         listing = now == State.IDLE && computers.isNotEmpty()
@@ -348,6 +391,7 @@ class MainActivity : ComponentActivity() {
         } else root.removeView(list)
         screen = null
         place = null
+        progress = null
         web?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         state = State.IDLE
         listing = false
@@ -456,7 +500,7 @@ class MainActivity : ComponentActivity() {
             }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)))
             if (state == State.CONNECTING) {
                 addView(ProgressBar(context).apply { indeterminateTintList = ColorStateList.valueOf(getColor(R.color.accent)) }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { bottomMargin = dp(10) })
-                addView(label(R.string.connecting, 13f, R.color.text).apply { gravity = Gravity.CENTER })
+                addView(label(progressText, 13f, R.color.text).apply { gravity = Gravity.CENTER; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }.also { progress = it })
                 action(R.string.stop) { showComputers() }
             } else {
                 addView(label(when (state) { State.NO_NODE -> R.string.no_node; State.STRANGER -> R.string.stranger; else -> R.string.no_computer }, 13f, R.color.text).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) })

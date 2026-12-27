@@ -8,4 +8,5 @@
     <color name="muted">#515c6b</color>
     <color name="accent">#245bce</color>
     <color name="accent_contrast">#ffffff</color>
+    <color name="success">#166534</color>
 </resources>

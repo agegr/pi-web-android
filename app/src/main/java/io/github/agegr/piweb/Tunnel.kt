@@ -80,6 +80,23 @@ class Pairing private constructor(val text: String, val id: String, val name: St
 
         /** COMPUTER_ADDRESS in the same file. */
         private const val COMPUTER = "10.177.170.1"
+        /** The same, as EasyTier reports it. */
+        const val COMPUTER_NUMBER = 0x0AB1AA01L
+    }
+}
+
+/** What a connection is waiting for: a node, word of the computer, its answer. */
+enum class Step {
+    NODE, COMPUTER, ANSWER;
+
+    companion object {
+        /** From what EasyTier says of one network. */
+        fun of(info: JSONObject?): Step {
+            val routes = info?.optJSONArray("routes")
+            val known = routes != null && (0 until routes.length()).any { routes.getJSONObject(it).optJSONObject("ipv4_addr")?.optJSONObject("address")?.optLong("addr") == Pairing.COMPUTER_NUMBER }
+            // Its connections, the ones to nodes included.
+            return if (known) ANSWER else if (info != null && info.toString().contains("\"conn_id\"")) COMPUTER else NODE
+        }
     }
 }
 
@@ -99,11 +116,10 @@ private class Link(val pairing: Pairing) {
         try { EasyTierJNI.deleteNetworkInstance(name) } catch (error: RuntimeException) { Log.w(TAG, "$name did not end", error) }
     }
 
-    /** How many others this phone has a connection to over it, the nodes included. */
-    fun peers() = try {
-        val info = JSONObject(EasyTierJNI.collectNetworkInfos(16) ?: "{}").getJSONObject("map").optJSONObject(name)
-        Regex("\"conn_id\"").findAll(info?.toString().orEmpty()).count()
-    } catch (_: Exception) { 0 }
+    /** How far it has come. */
+    fun step() = try {
+        Step.of(JSONObject(EasyTierJNI.collectNetworkInfos(16) ?: "{}").getJSONObject("map").optJSONObject(name))
+    } catch (_: Exception) { Step.NODE }
 
     private companion object { val count = AtomicInteger() }
 }
@@ -160,8 +176,9 @@ object Tunnel {
     /**
      * Calls back off the main thread, with null once Pi Web answers. A later
      * call or `cancel()` takes over from this one, which then says nothing.
+     * `reached` gets each step of a new connection, an earlier one should it fall back.
      */
-    fun connect(pairing: Pairing, fresh: Boolean = false, done: (Problem?) -> Unit) {
+    fun connect(pairing: Pairing, fresh: Boolean = false, reached: (Step) -> Unit = {}, done: (Problem?) -> Unit) {
         val mine = request.incrementAndGet()
         fun current() = mine == request.get()
         worker.execute {
@@ -191,12 +208,14 @@ object Tunnel {
             }
             old?.let(::enter)
             var next = if (old == null) 0 else HEAD_START
+            var step = Step.NODE
+            var look = 0L
             var winner: Link? = null
             var problem: Problem? = null
             while (winner == null && problem == null && current()) {
                 val new = tries.filter { it !== old }
                 if (new.isNotEmpty() && new.all { it.line.stranger }) problem = Problem.STRANGER
-                else if (ms() >= PATIENCE) problem = if (tries.all { it.peers() == 0 }) Problem.NO_NODE else Problem.NO_COMPUTER
+                else if (ms() >= PATIENCE) problem = if (tries.all { it.step() == Step.NODE }) Problem.NO_NODE else Problem.NO_COMPUTER
                 else if (new.size < 2 && ms() >= next) {
                     next = ms() + SECOND
                     try {
@@ -206,7 +225,19 @@ object Tunnel {
                         Log.e(TAG, "the tunnel did not start", error)
                         problem = Problem.NO_NODE
                     }
-                } else winner = answered.poll(50, TimeUnit.MILLISECONDS)
+                } else {
+                    // Not the old one: it goes by what it knew before.
+                    if (new.isNotEmpty() && ms() >= look) {
+                        look = ms() + 200
+                        val now = new.maxOf(Link::step)
+                        if (now != step) {
+                            step = now
+                            Log.i(TAG, "$step after ${ms()} ms")
+                            if (current()) reached(step)
+                        }
+                    }
+                    winner = answered.poll(50, TimeUnit.MILLISECONDS)
+                }
             }
             over.set(true)
             // Cancelled, the newest goes on connecting, for when the user comes back.

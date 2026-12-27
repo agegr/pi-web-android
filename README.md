@@ -27,7 +27,7 @@ It needs Android 10 or later on a 64-bit ARM phone.
 - Pi Web appears at `http://127.0.0.1:<port>` on the phone, in a WebView.
 - The code holds the network's key, a login code that works once, and which computer it is. The app checks the computer's own key before it sends anything, so another device with the network's key cannot take its place. The password never leaves the computer.
 - Each computer has a WebView profile of its own, since all of them are `127.0.0.1` here. An old WebView without profiles asks for the password after a switch.
-- When the computer goes away, the app says so and reconnects by itself.
+- When the computer goes away, the app reconnects by itself, shows how far it has come, and says when it is back.
 - EasyTier has [one change](scripts/easytier.patch): a new connection looks for the computer twice a second at first instead of every five seconds, and asks again after one second when a question got lost.
 
 Some pairs of networks allow no direct connection; the app then cannot connect. There are no notifications yet.

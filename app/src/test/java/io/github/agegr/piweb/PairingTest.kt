@@ -54,6 +54,33 @@ class PairingTest {
         refused("0123456789ab\"", "../../0123ab\"")
     }
 
+    /** An address typed in rather than scanned: no EasyTier, the page itself. */
+    @Test fun opensAComputerByItsOwnAddress() {
+        val computer = Pairing.direct("https://pi.example.com")!!
+        assertEquals("https://pi.example.com", computer.url)
+        assertEquals("https://pi.example.com", computer.origin)
+        assertEquals("pi.example.com", computer.name)
+        assertTrue(Regex("\"id\":\"[0-9a-f]{12}\"").containsMatchIn(computer.text))
+        // What is kept reads back the same, and stays a direct computer.
+        val kept = Pairing.parse(computer.text)!!
+        assertEquals(computer.id, kept.id)
+        assertEquals(computer.name, kept.name)
+        assertEquals(computer.url, kept.url)
+        assertEquals(computer.origin, kept.origin)
+        assertNull(kept.login)
+    }
+
+    @Test fun takesAnAddressWithoutItsSchemeOrALinkToIt() {
+        assertEquals("https://pi.example.com", Pairing.direct("pi.example.com")!!.url)
+        assertEquals("https://pi.example.com:8443/pi", Pairing.direct("https://pi.example.com:8443/pi/")!!.url)
+        assertEquals("http://192.168.1.10:30141", Pairing.direct("http://192.168.1.10:30141")!!.url)
+        assertNull(Pairing.direct("not an address"))
+        assertNull(Pairing.direct(""))
+        assertNull(Pairing.direct("https://"))
+        assertNull(Pairing.parse("""{"piweb":3,"id":"0123456789ab","name":"x","url":"ftp://example.com"}"""))
+        assertNull(Pairing.parse("""{"piweb":3,"id":"0123456789ab","name":"x"}"""))
+    }
+
     @Test fun aCodeScannedAgainReplacesItsComputer() {
         fun computer(id: String, port: Int = 30141) = Pairing.parse(code.replace("0123456789ab\"", "$id\"").replace("30141", "$port"))!!
         val list = emptyList<Pairing>().with(computer("000000000001")).with(computer("000000000002"))

@@ -48,7 +48,9 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -186,7 +188,7 @@ class MainActivity : ComponentActivity() {
     private fun connect(pairing: Pairing, fresh: Boolean = false, again: Boolean = false) {
         val since = SystemClock.elapsedRealtime()
         root.removeCallbacks(watch)
-        reach(Step.NODE)
+        reach(if (pairing.url != null) Step.ANSWER else Step.NODE)
         // A page that is there stays in view, under a notice should it take longer.
         val overPage = web != null && !pageFailed && !fresh && screen == null
         if (overPage) root.postDelayed(notice, if (again) 0 else 1_500) else if (!again) showList(State.CONNECTING)
@@ -350,7 +352,11 @@ class MainActivity : ComponentActivity() {
                 addView(card(computer, state, if (computers.size == 1) full else half), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = if (index == 0) 0 else dp(16) })
             }
         }, WRAP_CONTENT, if (pair[0] === computers[0]) 24 else 16)
-        add(scanButton(), dp(48), 22)
+        add(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(scanButton(), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+            addView(addressButton(), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(12) })
+        }, dp(48), 22)
         if (computers.isNotEmpty()) add(keepSwitch(), dp(48), 10)
         val scroll = ScrollView(this).apply {
             isFillViewport = true
@@ -425,6 +431,42 @@ class MainActivity : ComponentActivity() {
         addView(ImageView(context).apply { setImageResource(R.drawable.ic_scan) }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8) })
         addView(label(R.string.scan, 15f, R.color.accent_contrast).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
         button(::scan)
+    }
+
+    private fun addressButton() = LinearLayout(this).apply {
+        gravity = Gravity.CENTER
+        background = RippleDrawable(ColorStateList.valueOf(ColorUtils.setAlphaComponent(getColor(R.color.text), 40)), box(R.color.panel), null)
+        addView(ImageView(context).apply { setImageResource(R.drawable.ic_link) }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8) })
+        addView(label(R.string.address, 15f, R.color.text).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
+        button(::askAddress)
+    }
+
+    /** A computer by its own address, in place of a code: the phone opens it as a browser would. */
+    private fun askAddress() {
+        val input = EditText(this).apply {
+            setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setText(Computers.current?.url?.removePrefix("https://")?.removePrefix("http://") ?: "")
+            hint = getString(R.string.address_hint)
+            setTextColor(getColor(R.color.text))
+            setHintTextColor(ColorUtils.setAlphaComponent(getColor(R.color.muted), 160))
+            setBackground(box(R.color.panel))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(R.string.address_title)
+            .setView(FrameLayout(this).apply { setPadding(dp(24), dp(8), dp(24), dp(8)); addView(input) })
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.address_open) { _, _ -> address(input.text.toString()) }
+            .create()
+        dialog.setOnShowListener { input.requestFocus() }
+        dialog.show()
+    }
+
+    private fun address(text: String) {
+        val pairing = Pairing.direct(text) ?: return Toast.makeText(this, R.string.bad_address, Toast.LENGTH_LONG).show()
+        closePage()
+        Computers.use(pairing)
+        connect(pairing, fresh = true)
     }
 
     private fun keepSwitch() = Switch(this).apply {
@@ -503,7 +545,7 @@ class MainActivity : ComponentActivity() {
                 addView(label(progressText, 13f, R.color.text).apply { gravity = Gravity.CENTER; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }.also { progress = it })
                 action(R.string.stop) { showComputers() }
             } else {
-                addView(label(when (state) { State.NO_NODE -> R.string.no_node; State.STRANGER -> R.string.stranger; else -> R.string.no_computer }, 13f, R.color.text).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) })
+                addView(label(when (state) { State.NO_NODE -> R.string.no_node; State.STRANGER -> R.string.stranger; else -> if (computer.url != null) R.string.no_address else R.string.no_computer }, 13f, R.color.text).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) })
                 action(R.string.retry) { connect(computer, fresh = true) }
             }
         }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -713,7 +755,7 @@ class MainActivity : ComponentActivity() {
 
     /** Fetched here: the system's download manager has no way into the tunnel's port and no sign-in cookie. */
     private fun download(pairing: Pairing, url: String, agent: String, disposition: String?) {
-        if (!url.startsWith("http://127.0.0.1:")) return Toast.makeText(this, R.string.save_failed, Toast.LENGTH_LONG).show()
+        if (!url.startsWith("http://127.0.0.1:") && !url.startsWith("${pairing.origin}/")) return Toast.makeText(this, R.string.save_failed, Toast.LENGTH_LONG).show()
         val cookie = Computers.cookies(pairing).getCookie(url)
         thread {
             val name = runCatching {

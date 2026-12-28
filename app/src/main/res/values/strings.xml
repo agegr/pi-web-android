@@ -4,6 +4,12 @@
     <string name="scan">Scan Code</string>
     <string name="scan_prompt">Scan the code on your computer</string>
     <string name="bad_code">This is not a Pi Web code.</string>
+    <string name="address">Enter Address</string>
+    <string name="address_title">Pi Web Address</string>
+    <string name="address_hint">https://pi.example.com</string>
+    <string name="address_open">Open</string>
+    <string name="bad_address">That is not an address. Enter the computer\'s address, like https://pi.example.com.</string>
+    <string name="no_address">The address did not answer. Is the server on, and can this phone reach it?</string>
     <string name="step_node">Connecting to a node…</string>
     <string name="step_computer">Looking for the computer…</string>
     <string name="step_answer">Computer found, reconnecting…</string>

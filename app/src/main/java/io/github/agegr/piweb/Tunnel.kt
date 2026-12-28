@@ -11,6 +11,8 @@ import com.easytier.jni.EasyTierJNI
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -33,11 +35,15 @@ class App : Application() {
  * A computer, as the code on its setup page says: phoneCode() in pi-web's
  * packaging/phone-access/network.mjs. `text` is that without the login code.
  * `gate` is the computer's port for this app, and `pin` its key (Gate.kt).
+ *
+ * Or a computer by its own address, typed in rather than scanned: `url` then
+ * names it, and no EasyTier runs between the phone and it.
  */
-class Pairing private constructor(val text: String, val id: String, val name: String, val port: Int, val pin: String, login: String?, private val gate: Int, private val network: String) {
+class Pairing private constructor(val text: String, val id: String, val name: String, val port: Int, val pin: String, login: String?, private val gate: Int, private val network: String, val url: String? = null) {
     /** The code's one-time login, gone once the computer has taken or refused it. */
     @Volatile var login = login
-    val origin get() = "http://127.0.0.1:$port"
+    /** Where the page is: the computer's own address when it has one, the tunnel's forward otherwise. */
+    val origin get() = url ?: "http://127.0.0.1:$port"
 
     /**
      * EasyTier's configuration, with the computer's gate at this phone's
@@ -52,14 +58,39 @@ class Pairing private constructor(val text: String, val id: String, val name: St
             val code = JSONObject(text)
             fun JSONObject.match(key: String, pattern: String) = getString(key).also { require(Regex(pattern).matches(it)) { key } }
             fun JSONObject.port(key: String) = getInt(key).also { require(it in 1024..65535) { key } }
-            require(code.getInt("piweb") == 2)
-            val login = if (code.has("login")) code.match("login", "[\\w-]{22}") else null
-            code.remove("login")
-            val nodes = code.getJSONArray("nodes").let { list -> List(list.length(), list::getString) }
-            require(nodes.isNotEmpty() && nodes.all { Regex("[a-z]+://[a-z0-9.:\\[\\]-]+").matches(it) }) { "nodes" }
-            Pairing(code.toString(), code.match("id", "[0-9a-f]{12}"), code.match("name", ".{1,80}"), code.port("port"), code.match("pin", "[\\w-]{22}"), login,
-                code.port("gate"), config(code.match("network", "[\\w-]{1,64}"), code.match("key", "[\\w-]{16,64}"), nodes))
+            when (code.getInt("piweb")) {
+                2 -> {
+                    val login = if (code.has("login")) code.match("login", "[\\w-]{22}") else null
+                    code.remove("login")
+                    val nodes = code.getJSONArray("nodes").let { list -> List(list.length(), list::getString) }
+                    require(nodes.isNotEmpty() && nodes.all { Regex("[a-z]+://[a-z0-9.:\\[\\]-]+").matches(it) }) { "nodes" }
+                    Pairing(code.toString(), code.match("id", "[0-9a-f]{12}"), code.match("name", ".{1,80}"), code.port("port"), code.match("pin", "[\\w-]{22}"), login,
+                        code.port("gate"), config(code.match("network", "[\\w-]{1,64}"), code.match("key", "[\\w-]{16,64}"), nodes))
+                }
+                3 -> Pairing(code.toString(), code.match("id", "[0-9a-f]{12}"), code.match("name", ".{1,80}"), 0, "", null, 0, "", code.match("url", ADDRESS))
+                else -> null
+            }
         } catch (_: JSONException) { null } catch (_: IllegalArgumentException) { null }
+
+        /**
+         * A computer reached by its own address, typed in rather than scanned: the phone
+         * opens it as any browser would, with no EasyTier in between. A missing scheme is
+         * taken for https, and a trailing slash is dropped, so that what the page links
+         * to stays in the app. The name is the host, which says of the computer what a
+         * code's name would.
+         */
+        fun direct(address: String): Pairing? = runCatching {
+            var url = address.trim()
+            if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) url = "https://$url"
+            url = url.trimEnd('/')
+            require(Regex(ADDRESS).matches(url)) { "url" }
+            val id = Random.nextBytes(6).joinToString("") { "%02x".format(it) }
+            val name = URL(url).host
+            Pairing(JSONObject().put("piweb", 3).put("id", id).put("name", name).put("url", url).toString(), id, name, 0, "", null, 0, "", url)
+        }.getOrNull()
+
+        /** What [direct] keeps and [parse] reads back: a scheme, a host, a port and a path at most. */
+        private const val ADDRESS = "(?i)https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\\d{1,5})?(/\\S*)?"
 
         /** No network interface, and nothing open to others. */
         private fun config(network: String, key: String, nodes: List<String>) = """
@@ -179,6 +210,8 @@ object Tunnel {
      * `reached` gets each step of a new connection, an earlier one should it fall back.
      */
     fun connect(pairing: Pairing, fresh: Boolean = false, reached: (Step) -> Unit = {}, done: (Problem?) -> Unit) {
+        // A computer by its own address needs no tunnel: its page answering is the connection.
+        if (pairing.url != null) return connectDirect(pairing, done)
         val mine = request.incrementAndGet()
         fun current() = mine == request.get()
         worker.execute {
@@ -262,6 +295,26 @@ object Tunnel {
         }
     }
 
+    /** Waits for the address to answer, the way [connect] waits for a tunnel: at most one try. */
+    private fun connectDirect(pairing: Pairing, done: (Problem?) -> Unit) {
+        val mine = request.incrementAndGet()
+        worker.execute {
+            val alive = probe(pairing.url!!)
+            if (mine == request.get()) done(if (alive) null else Problem.NO_COMPUTER)
+        }
+    }
+
+    /** Whether the address answers: any page at all, an error one included, means the computer is there. */
+    private fun probe(url: String): Boolean {
+        val connection = try { URL(url).openConnection() as HttpURLConnection } catch (_: IOException) { return false }
+        return try {
+            connection.instanceFollowRedirects = true
+            connection.connectTimeout = 8_000
+            connection.readTimeout = 8_000
+            connection.responseCode > 0
+        } catch (_: IOException) { false } finally { connection.disconnect() }
+    }
+
     /** The page's port leads to this one from now on. */
     private fun show(link: Link) {
         links.remove(link)
@@ -287,7 +340,9 @@ object Tunnel {
         val mine = request.get()
         val link = active
         pool.execute {
-            val alive = link != null && link.pairing.id == pairing.id && (link.line.answers(pairing.port, 5_000) || link.line.answers(pairing.port, 5_000))
+            val url = pairing.url
+            val alive = if (url != null) probe(url)
+                else link?.let { it.pairing.id == pairing.id && (it.line.answers(pairing.port, 5_000) || it.line.answers(pairing.port, 5_000)) } == true
             if (mine == request.get()) done(alive)
         }
     }

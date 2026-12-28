@@ -4,6 +4,12 @@
     <string name="scan">扫描二维码</string>
     <string name="scan_prompt">扫描电脑上的二维码</string>
     <string name="bad_code">这不是 Pi Web 的二维码。</string>
+    <string name="address">输入地址</string>
+    <string name="address_title">Pi Web 地址</string>
+    <string name="address_hint">https://pi.example.com</string>
+    <string name="address_open">打开</string>
+    <string name="bad_address">这不是一个地址。请输入电脑的地址，例如 https://pi.example.com。</string>
+    <string name="no_address">地址没有响应。请确认服务器已开启，且手机能够访问它。</string>
     <string name="step_node">正在连接节点…</string>
     <string name="step_computer">正在寻找电脑…</string>
     <string name="step_answer">已找到电脑，正在重连…</string>

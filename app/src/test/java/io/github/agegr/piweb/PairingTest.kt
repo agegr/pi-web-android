@@ -28,7 +28,7 @@ class PairingTest {
 
     @Test fun connectsWithoutANetworkInterfaceAndOpensNothing() {
         val lines = Pairing.parse(code)!!.config("pi-web-1", 40000).lines()
-        for (line in listOf("instance_name = \"pi-web-1\"", "dhcp = false", "listeners = []", "tcp_whitelist = [\"0\"]", "udp_whitelist = [\"0\"]", "no_tun = true", "bind_addr = \"127.0.0.1:40000\"", "dst_addr = \"10.177.170.1:20123\"",
+        for (line in listOf("instance_name = \"pi-web-1\"", "dhcp = false", "listeners = []", "tcp_whitelist = [\"0\"]", "udp_whitelist = [\"0\"]", "no_tun = true", "enable_quic_proxy = true", "bind_addr = \"127.0.0.1:40000\"", "dst_addr = \"10.177.170.1:20123\"",
             "peer = [{ uri = \"tcp://node.example.com:11010\" }, { uri = \"udp://[2001:db8::1]:11010\" }]")) assertTrue(line, line in lines)
     }
 

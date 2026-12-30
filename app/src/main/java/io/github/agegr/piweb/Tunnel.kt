@@ -61,7 +61,11 @@ class Pairing private constructor(val text: String, val id: String, val name: St
                 code.port("gate"), config(code.match("network", "[\\w-]{1,64}"), code.match("key", "[\\w-]{16,64}"), nodes))
         } catch (_: JSONException) { null } catch (_: IllegalArgumentException) { null }
 
-        /** No network interface, and nothing open to others. */
+        /**
+         * No network interface, and nothing open to others. Over QUIC, since
+         * EasyTier's own TCP has 16 KB on the way at most: about 1 Mbit/s for a
+         * connection at 110 ms. The computer's side takes it as it is.
+         */
         private fun config(network: String, key: String, nodes: List<String>) = """
             hostname = "phone"
             dhcp = false
@@ -76,6 +80,7 @@ class Pairing private constructor(val text: String, val id: String, val name: St
 
             [flags]
             no_tun = true
+            enable_quic_proxy = true
         """.trimIndent()
 
         /** COMPUTER_ADDRESS in the same file. */

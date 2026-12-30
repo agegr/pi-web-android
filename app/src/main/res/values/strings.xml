@@ -4,6 +4,12 @@
     <string name="scan">Scan Code</string>
     <string name="scan_prompt">Scan the code on your computer</string>
     <string name="bad_code">This is not a Pi Web code.</string>
+    <string name="old_app">Update This App</string>
+    <string name="old_app_text">This code is from a newer Pi Web. Update the app, then scan it again.</string>
+    <string name="old_computer">Update Pi Web on Your Computer</string>
+    <string name="old_computer_text">This code is from an older Pi Web. Update it on your computer, then scan the new code.</string>
+    <string name="update">Update</string>
+    <string name="update_to">Update to %s</string>
     <string name="step_node">Connecting to a node…</string>
     <string name="step_computer">Looking for the computer…</string>
     <string name="step_answer">Computer found, reconnecting…</string>

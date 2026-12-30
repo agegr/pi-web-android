@@ -13,7 +13,7 @@ Opens [Pi Web](https://github.com/agegr/pi-web) at home from an Android phone, o
 1. In Pi Web's menu on the Mac or Windows PC, choose **Connect a Phone…**.
 2. In this app, choose **Scan Code**.
 
-The app connects, signs in and shows Pi Web. The pages come from the computer, so updating Pi Web there is enough.
+The app connects, signs in and shows Pi Web. The pages come from the computer, so updating Pi Web there is usually enough. When the app itself has an update, the list of computers says so.
 
 Scan another computer's code to add it. To switch, hold the app's icon, or go back from the page: each computer has a card with its page as last seen, kept on the phone only. There you open, remove and add computers. Each keeps its own sign-in, and the last three stay connected while the app is open, so switching back takes no time.
 

@@ -87,10 +87,12 @@ class MainActivity : ComponentActivity() {
     private var progress: TextView? = null
     /** Under the open computer's name: how it is reached. */
     private var way: TextView? = null
+    /** Beside the version: a newer one, if there is. */
+    private var update: TextView? = null
     /** Where the current computer's page is in the list. */
     private var place: View? = null
     private var motion: ValueAnimator? = null
-    /** The user is at the list by choice: nothing connects meanwhile. */
+    /** The user is at the list by choice: nothing connects meanwhile, except in the background. */
     private var listing = false
     private var web: PageView? = null
     private var pageFailed = false
@@ -164,8 +166,11 @@ class MainActivity : ComponentActivity() {
         KeepService.stop(this)
         web?.let { Notices.away(it, false) }
         showWay.run()
-        if (!listing) resume()
-        Tunnel.onNetworkChange = { whileStarted { if (!listing) Computers.current?.let { connect(it, again = screen != null) } } }
+        if (listing) {
+            Tunnel.cancel()
+            root.removeCallbacks(watch)
+        } else resume()
+        Tunnel.onNetworkChange = { whileStarted { if (!listing || !started) Computers.current?.let { connect(it, again = screen != null) } } }
     }
 
     override fun onPause() {
@@ -177,8 +182,11 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         // Android cannot freeze the app now: the page stays connected.
         val computer = Computers.current
-        if (Computers.keep && web != null && !listing && computer != null && !isFinishing && KeepService.start(this, computer)) {
+        if (Computers.keep && web != null && computer != null && !isFinishing && KeepService.start(this, computer)) {
             web?.let { Notices.away(it, true) }
+            KeepService.onRetry = { whileStarted { if (!started) Computers.current?.let { connect(it, again = true) } } }
+            // The list had stopped it.
+            watchLater()
             return Tunnel.keepOnly(computer)
         }
         Tunnel.onNetworkChange = null
@@ -205,18 +213,19 @@ class MainActivity : ComponentActivity() {
         if (overPage) root.postDelayed(notice, if (again) 0 else 1_500) else if (!again) showList(State.CONNECTING)
         Tunnel.connect(pairing, fresh, { now -> whileStarted { if (!listing && pairing.text == Computers.current?.text) reach(now) } }) { problem -> whileStarted {
             // Answered just as the user went elsewhere.
-            if (listing || pairing.text != Computers.current?.text) return@whileStarted
+            if (listing && started || pairing.text != Computers.current?.text) return@whileStarted
             if (problem == null) {
                 Log.i(TAG, "usable after ${SystemClock.elapsedRealtime() - since} ms")
                 reach(Step.ANSWER)
                 showPage(pairing)
                 notice.done()
                 KeepService.connected = true
-                root.postDelayed(watch, watchMs)
-            } else if (!started) {
-                // Until the network changes or the user is back: trying on costs battery.
-                KeepService.connected = false
-            } else {
+                KeepService.forget(this)
+                // Frozen, the page would not notice before the next look.
+                if (!started) web?.stir()
+                watchLater()
+            } else if (!started) KeepService.retryLater(this)
+            else {
                 if (!overPage) showList(State.valueOf(problem.name))
                 connect(pairing, again = true)
             }
@@ -237,6 +246,11 @@ class MainActivity : ComponentActivity() {
     /** Also in the background, while the user has it stay connected there. */
     private fun whileStarted(action: () -> Unit) = runOnUiThread { if (started || KeepService.running) action() }
 
+    private fun watchLater() {
+        root.removeCallbacks(watch)
+        root.postDelayed(watch, watchMs)
+    }
+
     /** Notices a computer that went away. */
     private val watch = object : Runnable {
         override fun run() {
@@ -244,7 +258,7 @@ class MainActivity : ComponentActivity() {
             if (!started && !KeepService.running) return
             if (!started) web?.stir()
             Tunnel.check(pairing) { alive -> whileStarted {
-                if (alive) root.postDelayed(this, watchMs) else connect(pairing, again = true)
+                if (alive) watchLater() else connect(pairing, again = true)
             } }
         }
     }
@@ -309,10 +323,20 @@ class MainActivity : ComponentActivity() {
         .setOrientationLocked(false).setCaptureActivity(ScanActivity::class.java).setPrompt(getString(R.string.scan_prompt)))
 
     private fun pair(text: String) {
-        val pairing = Pairing.parse(text) ?: return Toast.makeText(this, R.string.bad_code, Toast.LENGTH_LONG).show()
+        val pairing = Pairing.parse(text) ?: return refuse(Pairing.version(text))
         closePage()
         Computers.use(pairing)
         connect(pairing, fresh = true)
+    }
+
+    /** Says which of the two is too old for the other. */
+    private fun refuse(version: Int?) {
+        if (version == null || version == Pairing.VERSION) return Toast.makeText(this, R.string.bad_code, Toast.LENGTH_LONG).show()
+        val dialog = AlertDialog.Builder(this)
+        if (version > Pairing.VERSION) dialog.setTitle(R.string.old_app).setMessage(R.string.old_app_text)
+            .setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.update) { _, _ -> openOutside(Uri.parse(Updates.APK)) }
+        else dialog.setTitle(R.string.old_computer).setMessage(R.string.old_computer_text).setPositiveButton(android.R.string.ok, null)
+        dialog.show()
     }
 
     private fun open(computer: Pairing) {
@@ -342,6 +366,7 @@ class MainActivity : ComponentActivity() {
         progress = null
         way = null
         state = now
+        Updates.check { runOnUiThread(::showUpdate) }
         val computers = Computers.all
         listing = now == State.IDLE && computers.isNotEmpty()
         notice.hide()
@@ -352,7 +377,16 @@ class MainActivity : ComponentActivity() {
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(label(R.string.app_name, 22f, R.color.text).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
-                addView(label("app v${packageManager.getPackageInfo(packageName, 0).versionName}", 12f, R.color.muted).apply { typeface = Typeface.MONOSPACE })
+                addView(LinearLayout(context).apply {
+                    addView(label("app v${Updates.version}", 12f, R.color.muted).apply { typeface = Typeface.MONOSPACE })
+                    addView(label("", 12f, R.color.accent).apply {
+                        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                        setPadding(dp(10), 0, dp(10), 0)
+                        background = RippleDrawable(ripple, null, box(R.color.panel))
+                        button { openOutside(Uri.parse(Updates.APK)) }
+                        update = this
+                    })
+                })
             })
         })
         fun add(view: View, height: Int, top: Int) = column.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, height).apply { topMargin = dp(top) })
@@ -376,6 +410,7 @@ class MainActivity : ComponentActivity() {
                 addView(column, FrameLayout.LayoutParams(full, WRAP_CONTENT, Gravity.CENTER))
             })
         }
+        showUpdate()
         val scrolled = screen?.scrollY ?: 0
         screen?.let(root::removeView)
         screen = scroll
@@ -394,6 +429,12 @@ class MainActivity : ComponentActivity() {
         paintBars(getColor(R.color.bg))
     }
 
+    private fun showUpdate() {
+        val latest = Updates.newer()
+        update?.visibility = if (latest == null) View.GONE else View.VISIBLE
+        if (latest != null) update?.text = getString(R.string.update_to, latest)
+    }
+
     private fun hideScreen(opening: Boolean = false) {
         // Gone already, perhaps still growing out of its card.
         val list = screen ?: return
@@ -408,6 +449,7 @@ class MainActivity : ComponentActivity() {
         place = null
         progress = null
         way = null
+        update = null
         web?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         state = State.IDLE
         listing = false
@@ -687,7 +729,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (tap != null) Notices.open(page, pairing, tap)
-        reveal(page)
+        if (!listing) reveal(page)
     }
 
     private fun reveal(page: WebView) {

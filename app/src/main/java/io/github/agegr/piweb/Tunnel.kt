@@ -25,6 +25,7 @@ class App : Application() {
         super.onCreate()
         Pictures.init(this)
         Computers.init(this)
+        Updates.init(this)
         Tunnel.init(this)
     }
 }
@@ -48,11 +49,17 @@ class Pairing private constructor(val text: String, val id: String, val name: St
         "instance_name = \"$instance\"\nipv4 = \"$address/16\"\n$network\n\n[[port_forward]]\nproto = \"tcp\"\nbind_addr = \"127.0.0.1:$forward\"\ndst_addr = \"$COMPUTER:$gate\"\n"
 
     companion object {
+        /** The code's version that this app reads: it goes up with a code that apps before could not use. */
+        const val VERSION = 2
+
+        /** Of any version's code; null for what is none of Pi Web's. */
+        fun version(text: String): Int? = try { JSONObject(text).getInt("piweb") } catch (_: JSONException) { null }
+
         fun parse(text: String): Pairing? = try {
             val code = JSONObject(text)
             fun JSONObject.match(key: String, pattern: String) = getString(key).also { require(Regex(pattern).matches(it)) { key } }
             fun JSONObject.port(key: String) = getInt(key).also { require(it in 1024..65535) { key } }
-            require(code.getInt("piweb") == 2)
+            require(code.getInt("piweb") == VERSION)
             val login = if (code.has("login")) code.match("login", "[\\w-]{22}") else null
             code.remove("login")
             val nodes = code.getJSONArray("nodes").let { list -> List(list.length(), list::getString) }

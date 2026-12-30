@@ -54,6 +54,19 @@ class PairingTest {
         refused("0123456789ab\"", "../../0123ab\"")
     }
 
+    @Test fun tellsAnotherVersionsCodeFromNone() {
+        val newer = code.replace("\"piweb\":2", "\"piweb\":3")
+        assertNull(Pairing.parse(newer))
+        assertEquals(3, Pairing.version(newer))
+        assertEquals(Pairing.VERSION, Pairing.version(code))
+        for (text in listOf("https://example.com", "{}", "[2]")) assertNull(text, Pairing.version(text))
+    }
+
+    @Test fun knowsANewerVersion() {
+        for ((latest, than) in listOf("v0.9.0" to "0.8.2", "v0.10.0" to "0.9.9", "v1.0" to "0.9.9", "v0.8.2.1" to "0.8.2")) assertTrue(latest, Updates.newer(latest, than))
+        for ((latest, than) in listOf("v0.8.2" to "0.8.2", "v0.8.2" to "0.8.2-notify5", "v0.8.2" to "0.9.0", "v1.0" to "1.0.0")) assertFalse(latest, Updates.newer(latest, than))
+    }
+
     @Test fun aCodeScannedAgainReplacesItsComputer() {
         fun computer(id: String, port: Int = 30141) = Pairing.parse(code.replace("0123456789ab\"", "$id\"").replace("30141", "$port"))!!
         val list = emptyList<Pairing>().with(computer("000000000001")).with(computer("000000000002"))

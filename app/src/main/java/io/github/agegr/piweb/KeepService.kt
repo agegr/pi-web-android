@@ -1,5 +1,6 @@
 package io.github.agegr.piweb
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,6 +11,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 
 /**
@@ -22,6 +25,11 @@ class KeepService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
         if (intent?.action == STOP) end()
+        if (intent?.action == RETRY && running) {
+            // Android may let the phone sleep again at once, and connecting takes a while.
+            awake?.acquire(45_000)
+            onRetry?.invoke()
+        }
         // Back in the app before this had started.
         if (!running) {
             stopSelf()
@@ -51,6 +59,7 @@ class KeepService : Service() {
     /** From the notification, or with the app swiped away: nothing stays connected. */
     private fun end() {
         running = false
+        forget(this)
         Tunnel.stop()
         stopSelf()
     }
@@ -62,6 +71,13 @@ class KeepService : Service() {
     companion object {
         private const val CHANNEL = "keep"
         private const val STOP = "stop"
+        private const val RETRY = "retry"
+        private const val MAX_WAIT_MIN = 30
+        /** How often the computer was looked for in vain. */
+        private var tries = 0
+        private var awake: PowerManager.WakeLock? = null
+        /** Look for the computer again. */
+        var onRetry: (() -> Unit)? = null
         private var instance: KeepService? = null
         private var name = ""
         /** The main thread's, as all of this. */
@@ -74,7 +90,29 @@ class KeepService : Service() {
                 instance?.run { getSystemService(NotificationManager::class.java).notify(1, notification()) }
             }
 
+        private fun alarm(context: Context) = PendingIntent.getService(context, 0, Intent(context, KeepService::class.java).setAction(RETRY), PendingIntent.FLAG_IMMUTABLE)
+
+        /**
+         * The computer sleeps, or Pi Web starts again: look for it after 1 minute, then 2, 4 and so on,
+         * since each time costs battery. An alarm, as nothing else runs while the phone sleeps.
+         */
+        fun retryLater(context: Context) {
+            connected = false
+            val minutes = (1 shl tries.coerceAtMost(5)).coerceAtMost(MAX_WAIT_MIN)
+            tries++
+            Log.i(TAG, "looks again in $minutes min")
+            context.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + minutes * 60_000L, alarm(context))
+            awake?.run { if (isHeld) release() }
+        }
+
+        /** It is there again, or nobody waits for it. */
+        fun forget(context: Context) {
+            tries = 0
+            context.getSystemService(AlarmManager::class.java).cancel(alarm(context))
+        }
+
         fun start(context: Context, computer: Pairing): Boolean {
+            if (awake == null) awake = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "piweb:retry").apply { setReferenceCounted(false) }
             name = computer.name
             connected = true
             running = try {
@@ -88,6 +126,7 @@ class KeepService : Service() {
 
         fun stop(context: Context) {
             running = false
+            forget(context)
             context.stopService(Intent(context, KeepService::class.java))
         }
     }

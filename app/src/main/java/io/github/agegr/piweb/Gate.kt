@@ -76,6 +76,43 @@ class Line(private val forward: Int, private val pin: String) {
         }
     } catch (_: IOException) { false }
 
+    private var timed: SSLSocket? = null
+    private val times = ArrayDeque<Int>()
+
+    /**
+     * How long Pi Web's answer takes there and back: the least of the last few, since one can meet a
+     * busy moment. On a connection that is open already, as opening one goes back and forth itself.
+     */
+    @Synchronized fun ms(port: Int): Int? {
+        // Pi Web closes one that was not used for some seconds.
+        val ms = timed?.let { time(it, port) } ?: try {
+            open(5_000).let { timed = it; time(it, port); time(it, port) }
+        } catch (_: IOException) { null }
+        if (ms == null) return null
+        times.addLast(ms)
+        if (times.size > 5) times.removeFirst()
+        return times.min()
+    }
+
+    /** The way there is another now. */
+    @Synchronized fun forgetTimes() = times.clear()
+
+    private fun time(socket: SSLSocket, port: Int): Int? = try {
+        val start = System.nanoTime()
+        socket.outputStream.write("HEAD /sw.js HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n".toByteArray())
+        var ends = 0
+        while (ends < 2) when (socket.inputStream.read()) {
+            -1 -> throw IOException("closed")
+            '\n'.code -> ends++
+            '\r'.code -> { }
+            else -> ends = 0
+        }
+        ((System.nanoTime() - start) / 1_000_000).toInt().coerceAtLeast(1)
+    } catch (_: IOException) {
+        socket.close()
+        null
+    }
+
     /** To the computer's own answers, not Pi Web's: the sign-in. */
     fun connection(): HttpsURLConnection = (URL("https://127.0.0.1:$forward/").openConnection() as HttpsURLConnection).apply {
         sslSocketFactory = tls

@@ -18,6 +18,8 @@
     <string name="reconnected">✓ Reconnected</string>
     <string name="computers">Your Computers</string>
     <string name="current">Current</string>
+    <string name="way_direct">Direct</string>
+    <string name="way_relayed">Relayed, slower</string>
     <string name="remove">Remove</string>
     <string name="remove_name">Remove %s?</string>
     <string name="remove_text">To connect to it again, scan its code.</string>

@@ -74,4 +74,11 @@ class PairingTest {
         assertEquals(Step.COMPUTER, step("$peers,\"routes\":[$node,$phone]"))
         assertEquals(Step.ANSWER, step("$peers,\"routes\":[$node,$phone,$computer]"))
     }
+
+    @Test fun way() {
+        fun way(cost: Int) = Way.of(JSONObject("""{"routes":[{"peer_id":1,"cost":1},{"peer_id":3,"ipv4_addr":{"address":{"addr":179415553}},"cost":$cost}]}"""))
+        assertEquals(Way.DIRECT, way(1))
+        assertEquals(Way.RELAYED, way(2))
+        assertEquals(null, Way.of(JSONObject("""{"routes":[{"peer_id":1,"cost":1}]}""")))
+    }
 }

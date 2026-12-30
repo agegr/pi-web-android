@@ -99,12 +99,28 @@ enum class Step {
     companion object {
         /** From what EasyTier says of one network. */
         fun of(info: JSONObject?): Step {
-            val routes = info?.optJSONArray("routes")
-            val known = routes != null && (0 until routes.length()).any { routes.getJSONObject(it).optJSONObject("ipv4_addr")?.optJSONObject("address")?.optLong("addr") == Pairing.COMPUTER_NUMBER }
             // Its connections, the ones to nodes included.
-            return if (known) ANSWER else if (info != null && info.toString().contains("\"conn_id\"")) COMPUTER else NODE
+            return if (route(info) != null) ANSWER else if (info != null && info.toString().contains("\"conn_id\"")) COMPUTER else NODE
         }
     }
+}
+
+/**
+ * How the computer is reached: directly, or through a server that relays. How long that takes is
+ * `Line.ms()`: EasyTier's `path_latency` was 500 ms for a computer on the same desk.
+ */
+enum class Way {
+    DIRECT, RELAYED;
+
+    companion object {
+        fun of(info: JSONObject?) = route(info)?.let { if (it.optInt("cost") == 1) DIRECT else RELAYED }
+    }
+}
+
+/** The computer's, among what EasyTier knows of one network. */
+private fun route(info: JSONObject?): JSONObject? {
+    val routes = info?.optJSONArray("routes") ?: return null
+    return (0 until routes.length()).map(routes::getJSONObject).find { it.optJSONObject("ipv4_addr")?.optJSONObject("address")?.optLong("addr") == Pairing.COMPUTER_NUMBER }
 }
 
 /** One EasyTier of its own, to one computer. */
@@ -124,9 +140,18 @@ private class Link(val pairing: Pairing) {
     }
 
     /** How far it has come. */
-    fun step() = try {
-        Step.of(JSONObject(EasyTierJNI.collectNetworkInfos(16) ?: "{}").getJSONObject("map").optJSONObject(name))
-    } catch (_: Exception) { Step.NODE }
+    fun step() = Step.of(info())
+
+    private var last: Way? = null
+
+    fun way() = Way.of(info()).also {
+        if (it != last) line.forgetTimes()
+        last = it
+    }
+
+    private fun info() = try {
+        JSONObject(EasyTierJNI.collectNetworkInfos(16) ?: "{}").getJSONObject("map").optJSONObject(name)
+    } catch (_: Exception) { null }
 
     private companion object { val count = AtomicInteger() }
 }
@@ -297,6 +322,14 @@ object Tunnel {
             val alive = link != null && link.pairing.id == pairing.id && (link.line.answers(pairing.port, 5_000) || link.line.answers(pairing.port, 5_000))
             if (mine == request.get()) done(alive)
         }
+    }
+
+    /** Calls back off the main thread: at once with the way, null while there is none, then with its ms too. */
+    fun way(pairing: Pairing, done: (Way?, Int?) -> Unit) = pool.execute {
+        val link = active?.takeIf { it.pairing.id == pairing.id }
+        val way = link?.way()
+        done(way, null)
+        if (way != null) link.line.ms(pairing.port)?.let { done(way, it) }
     }
 
     fun cancel() { request.incrementAndGet() }

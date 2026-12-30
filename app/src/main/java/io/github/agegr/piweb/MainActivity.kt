@@ -85,6 +85,8 @@ class MainActivity : ComponentActivity() {
     private var step = Step.NODE
     /** What the current computer's card says while it connects. */
     private var progress: TextView? = null
+    /** Under the open computer's name: how it is reached. */
+    private var way: TextView? = null
     /** Where the current computer's page is in the list. */
     private var place: View? = null
     private var motion: ValueAnimator? = null
@@ -161,6 +163,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         KeepService.stop(this)
         web?.let { Notices.away(it, false) }
+        showWay.run()
         if (!listing) resume()
         Tunnel.onNetworkChange = { whileStarted { if (!listing) Computers.current?.let { connect(it, again = screen != null) } } }
     }
@@ -337,6 +340,7 @@ class MainActivity : ComponentActivity() {
         motion?.end()
         place = null
         progress = null
+        way = null
         state = now
         val computers = Computers.all
         listing = now == State.IDLE && computers.isNotEmpty()
@@ -403,6 +407,7 @@ class MainActivity : ComponentActivity() {
         screen = null
         place = null
         progress = null
+        way = null
         web?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         state = State.IDLE
         listing = false
@@ -545,8 +550,26 @@ class MainActivity : ComponentActivity() {
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(2), dp(8), dp(2), 0)
         }, LinearLayout.LayoutParams(width, WRAP_CONTENT))
+        if (open) addView(label(" ", 12f, R.color.muted).apply { setPadding(dp(2), dp(2), dp(2), 0) }.also { way = it; it.post(showWay) }, LinearLayout.LayoutParams(width, WRAP_CONTENT))
         if (current) place = frame
         if (state != State.CONNECTING) button { open(computer) }
+    }
+
+    /** It changes while one looks: a relayed line turns direct once the two have found each other. */
+    private val showWay = object : Runnable {
+        override fun run() {
+            root.removeCallbacks(this)
+            val view = way ?: return
+            val computer = Computers.current ?: return
+            if (started) Tunnel.way(computer) { now, ms -> runOnUiThread {
+                if (way !== view) return@runOnUiThread
+                val text = when (now) { Way.DIRECT -> getString(R.string.way_direct); Way.RELAYED -> getString(R.string.way_relayed); null -> " " }
+                // The time of before stays until there is a new one.
+                if (ms != null) view.text = "$text · $ms ms" else if (!view.text.startsWith(text)) view.text = text
+                root.removeCallbacks(this)
+                root.postDelayed(this, 2_000)
+            } }
+        }
     }
 
     /** The page shrinks into its card, or grows out of it. */

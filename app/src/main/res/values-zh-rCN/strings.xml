@@ -18,6 +18,8 @@
     <string name="reconnected">✓ 已重新连接</string>
     <string name="computers">我的电脑</string>
     <string name="current">当前</string>
+    <string name="way_direct">直连</string>
+    <string name="way_relayed">服务器中转，较慢</string>
     <string name="remove">删除</string>
     <string name="remove_name">删除“%s”？</string>
     <string name="remove_text">要再次连接，需要重新扫描它的二维码。</string>

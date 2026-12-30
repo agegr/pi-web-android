@@ -30,7 +30,7 @@ It needs Android 10 or later on a 64-bit ARM phone.
 - When the computer goes away, the app reconnects by itself, shows how far it has come, and says when it is back.
 - EasyTier has [one change](scripts/easytier.patch): a new connection looks for the computer twice a second at first instead of every five seconds, and asks again after one second when a question got lost.
 
-Some pairs of networks allow no direct connection; the app then cannot connect. There are no notifications yet.
+Some pairs of networks allow no direct connection. The traffic then goes through a server that relays it and cannot read it, which is slower. There are no notifications yet.
 
 ## Build
 

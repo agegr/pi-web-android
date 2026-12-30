@@ -22,7 +22,12 @@
     <string name="remove_name">Remove %s?</string>
     <string name="remove_text">To connect to it again, scan its code.</string>
     <string name="stop">Stop</string>
-    <string name="keep">Stay Connected in the Background</string>
+    <string name="keep">Stay Connected and Get Notified</string>
+    <string name="background">One More Setting</string>
+    <string name="background_text">Your phone may still stop this app in the background, and notifications would not arrive.\n\nOn the next page, look under Battery and allow the app to run in the background. If there is an Auto-start or Auto-launch switch, turn it on too.</string>
+    <string name="open_settings">Open Settings</string>
+    <string name="later">Not Now</string>
+    <string name="notices">Sessions</string>
     <string name="keep_connected">Connected to %s</string>
     <string name="keep_lost">Connection to %s lost</string>
     <string name="keep_stop">Disconnect</string>

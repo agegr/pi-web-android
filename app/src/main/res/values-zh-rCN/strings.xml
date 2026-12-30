@@ -22,7 +22,12 @@
     <string name="remove_name">删除“%s”？</string>
     <string name="remove_text">要再次连接，需要重新扫描它的二维码。</string>
     <string name="stop">停止</string>
-    <string name="keep">后台保持连接</string>
+    <string name="keep">后台保持连接并提醒</string>
+    <string name="background">还需要一项设置</string>
+    <string name="background_text">手机系统可能仍会停掉后台的应用，这样就收不到提醒。\n\n请在接下来的页面中找到“电池”或“耗电管理”，允许应用后台运行。如果有“自启动”开关，也请打开。</string>
+    <string name="open_settings">去设置</string>
+    <string name="later">以后再说</string>
+    <string name="notices">会话提醒</string>
     <string name="keep_connected">已连接“%s”</string>
     <string name="keep_lost">与“%s”的连接已断开</string>
     <string name="keep_stop">断开</string>

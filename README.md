@@ -17,7 +17,7 @@ The app connects, signs in and shows Pi Web. The pages come from the computer, s
 
 Scan another computer's code to add it. To switch, hold the app's icon, or go back from the page: each computer has a card with its page as last seen, kept on the phone only. There you open, remove and add computers. Each keeps its own sign-in, and the last three stay connected while the app is open, so switching back takes no time.
 
-Android freezes apps in the background, so coming back can take a moment to reconnect. **Stay Connected in the Background**, below the computers and off at first, prevents that with a notification. Some phones also need the app allowed to run in the background in their own battery settings.
+Android freezes apps in the background, so coming back can take a moment to reconnect. **Stay Connected and Get Notified**, below the computers and off at first, prevents that with a notification, and tells you when a session is done or waits for your answer (this needs a Pi Web newer than 0.26.1). Some phones also need the app allowed to run in the background in their own battery settings.
 
 It needs Android 10 or later on a 64-bit ARM phone.
 
@@ -30,7 +30,7 @@ It needs Android 10 or later on a 64-bit ARM phone.
 - When the computer goes away, the app reconnects by itself, shows how far it has come, and says when it is back.
 - EasyTier has [one change](scripts/easytier.patch): a new connection looks for the computer twice a second at first instead of every five seconds, and asks again after one second when a question got lost.
 
-Some pairs of networks allow no direct connection. The traffic then goes through a server that relays it and cannot read it, which is slower. There are no notifications yet.
+Some pairs of networks allow no direct connection. The traffic then goes through a server that relays it and cannot read it, which is slower.
 
 ## Build
 

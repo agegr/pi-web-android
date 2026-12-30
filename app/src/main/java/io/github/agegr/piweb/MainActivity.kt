@@ -90,8 +90,10 @@ class MainActivity : ComponentActivity() {
     private var motion: ValueAnimator? = null
     /** The user is at the list by choice: nothing connects meanwhile. */
     private var listing = false
-    private var web: WebView? = null
+    private var web: PageView? = null
     private var pageFailed = false
+    /** A tapped notification, until its computer answers. */
+    private var tapped: Notices.Tap? = null
     private var files: ValueCallback<Array<Uri>>? = null
 
     private val scanner = registerForActivityResult(ScanContract()) { result -> result.contents?.let(::pair) }
@@ -143,17 +145,22 @@ class MainActivity : ComponentActivity() {
         follow(intent)
     }
 
-    /** The shortcuts behind the app's icon. */
+    /** The shortcuts behind the app's icon, and notifications. */
     private fun follow(intent: Intent) {
         when (intent.action) {
             COMPUTERS -> showComputers()
             OPEN -> Computers.all.find { it.id == intent.getStringExtra(COMPUTER) }?.let(::open)
+            NOTICE -> Notices.tap(intent)?.let { tap ->
+                tapped = tap
+                Computers.all.find { it.id == tap.computer }?.let(::open)
+            }
         }
     }
 
     override fun onStart() {
         super.onStart()
         KeepService.stop(this)
+        web?.let { Notices.away(it, false) }
         if (!listing) resume()
         Tunnel.onNetworkChange = { whileStarted { if (!listing) Computers.current?.let { connect(it, again = screen != null) } } }
     }
@@ -167,7 +174,10 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         // Android cannot freeze the app now: the page stays connected.
         val computer = Computers.current
-        if (Computers.keep && web != null && !listing && computer != null && !isFinishing && KeepService.start(this, computer)) return Tunnel.keepOnly(computer)
+        if (Computers.keep && web != null && !listing && computer != null && !isFinishing && KeepService.start(this, computer)) {
+            web?.let { Notices.away(it, true) }
+            return Tunnel.keepOnly(computer)
+        }
         Tunnel.onNetworkChange = null
         root.removeCallbacks(watch)
         root.removeCallbacks(notice)
@@ -229,6 +239,7 @@ class MainActivity : ComponentActivity() {
         override fun run() {
             val pairing = Computers.current ?: return
             if (!started && !KeepService.running) return
+            if (!started) web?.stir()
             Tunnel.check(pairing) { alive -> whileStarted {
                 if (alive) root.postDelayed(this, watchMs) else connect(pairing, again = true)
             } }
@@ -446,8 +457,23 @@ class MainActivity : ComponentActivity() {
     /** Saving battery, Android cuts off an app whose screen has been off for a while, unless the user lets this one be. */
     @SuppressLint("BatteryLife")
     private fun askForBattery() {
-        if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) return
-        runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+        if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) return askForBackground()
+        runCatching { battery.launch(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }.onFailure { askForBackground() }
+    }
+
+    private val battery = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { askForBackground() }
+
+    /**
+     * Most makers stop apps in the background by a setting of their own, which an app can neither read
+     * nor ask for, and whose page differs by phone: the user is told what to look for from the page all have.
+     */
+    private fun askForBackground() {
+        if (!Computers.keep || Build.MANUFACTURER.equals("Google", ignoreCase = true)) return
+        AlertDialog.Builder(this).setTitle(R.string.background).setMessage(R.string.background_text)
+            .setNegativeButton(R.string.later, null)
+            .setPositiveButton(R.string.open_settings) { _, _ ->
+                runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+            }.show()
     }
 
     override fun onConfigurationChanged(config: Configuration) {
@@ -607,7 +633,9 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun showPage(pairing: Pairing) {
-        val page = web ?: WebView(this).also { view ->
+        val tap = tapped?.takeIf { it.computer == pairing.id }
+        tapped = null
+        val page = web ?: PageView(this).also { view ->
             web = view
             Computers.setProfile(view, pairing)
             view.settings.apply {
@@ -625,15 +653,17 @@ class MainActivity : ComponentActivity() {
             view.setBackgroundColor(Color.TRANSPARENT)
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                 WebViewCompat.addDocumentStartJavaScript(view, NO_SERVICE_WORKER, setOf(pairing.origin))
+            Notices.attach(view, pairing)
             root.addView(view, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            view.loadUrl(pairing.origin)
+            view.loadUrl(pairing.origin + tap?.path.orEmpty())
             return
         }
         if (pageFailed) {
             pageFailed = false
-            page.reload()
+            if (tap == null) page.reload() else page.loadUrl(pairing.origin + tap.path)
             return
         }
+        if (tap != null) Notices.open(page, pairing, tap)
         reveal(page)
     }
 
@@ -666,6 +696,7 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onPageFinished(view: WebView, url: String) {
+            if (!started) Notices.away(view, true)
             matchPage(view)
             view.postDelayed({ matchPage(view) }, 1_000)
         }
@@ -763,6 +794,7 @@ class MainActivity : ComponentActivity() {
         """
         const val COMPUTERS = "io.github.agegr.piweb.COMPUTERS"
         const val OPEN = "io.github.agegr.piweb.OPEN"
+        const val NOTICE = "io.github.agegr.piweb.NOTICE"
         const val COMPUTER = "computer"
     }
 }

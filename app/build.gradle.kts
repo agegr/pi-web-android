@@ -9,8 +9,8 @@ android {
         applicationId = "io.github.agegr.piweb"
         minSdk = 29
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.8.1"
+        versionCode = 11
+        versionName = "0.8.2"
         ndk { abiFilters += "arm64-v8a" }
     }
     // The key of the releases (scripts/new-key.sh), which only the release workflow has.

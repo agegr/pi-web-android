@@ -56,7 +56,7 @@ class Pairing private constructor(val text: String, val id: String, val name: St
             val login = if (code.has("login")) code.match("login", "[\\w-]{22}") else null
             code.remove("login")
             val nodes = code.getJSONArray("nodes").let { list -> List(list.length(), list::getString) }
-            require(nodes.isNotEmpty() && nodes.all { Regex("[a-z]+://[a-z0-9.:\\[\\]-]+").matches(it) }) { "nodes" }
+            require(nodes.isNotEmpty() && nodes.all { Regex("([a-z]+://)?[a-z0-9.:\\[\\]-]+").matches(it) }) { "nodes" }
             Pairing(code.toString(), code.match("id", "[0-9a-f]{12}"), code.match("name", ".{1,80}"), code.port("port"), code.match("pin", "[\\w-]{22}"), login,
                 code.port("gate"), config(code.match("network", "[\\w-]{1,64}"), code.match("key", "[\\w-]{16,64}"), nodes))
         } catch (_: JSONException) { null } catch (_: IllegalArgumentException) { null }
@@ -64,7 +64,9 @@ class Pairing private constructor(val text: String, val id: String, val name: St
         /**
          * No network interface, and nothing open to others. Over QUIC, since
          * EasyTier's own TCP has 16 KB on the way at most: about 1 Mbit/s for a
-         * connection at 110 ms. The computer's side takes it as it is.
+         * connection at 110 ms. The computer's side takes it as it is. A node
+         * without a scheme takes both TCP and UDP: EasyTier keeps the two and uses
+         * the one that answers sooner.
          */
         private fun config(network: String, key: String, nodes: List<String>) = """
             hostname = "phone"
@@ -72,7 +74,7 @@ class Pairing private constructor(val text: String, val id: String, val name: St
             listeners = []
             tcp_whitelist = ["0"]
             udp_whitelist = ["0"]
-            peer = [${nodes.joinToString { "{ uri = \"$it\" }" }}]
+            peer = [${nodes.flatMap { if ("://" in it) listOf(it) else listOf("tcp://$it", "udp://$it") }.joinToString { "{ uri = \"$it\" }" }}]
 
             [network_identity]
             network_name = "$network"

@@ -10,7 +10,7 @@ import org.junit.Test
 /** The text is what phoneCode() in pi-web's packaging/phone-access/network.mjs writes. */
 class PairingTest {
     private val code = """{"piweb":2,"id":"0123456789ab","name":"张三的 MacBook","network":"pi-web-0123456789abcdef","key":"a-secret-made-up-for-this-test","port":30141,"gate":20123,"pin":"C0mputers-own-key_1234",""" +
-        """"nodes":["tcp://node.example.com:11010","udp://[2001:db8::1]:11010"],"login":"abcdefghijklmnopqrst_-"}"""
+        """"nodes":["node.example.com","udp://[2001:db8::1]:11010"],"login":"abcdefghijklmnopqrst_-"}"""
 
     @Test fun readsTheComputerAndItsOneTimeLogin() {
         val computer = Pairing.parse(code)!!
@@ -29,7 +29,7 @@ class PairingTest {
     @Test fun connectsWithoutANetworkInterfaceAndOpensNothing() {
         val lines = Pairing.parse(code)!!.config("pi-web-1", 40000).lines()
         for (line in listOf("instance_name = \"pi-web-1\"", "dhcp = false", "listeners = []", "tcp_whitelist = [\"0\"]", "udp_whitelist = [\"0\"]", "no_tun = true", "enable_quic_proxy = true", "bind_addr = \"127.0.0.1:40000\"", "dst_addr = \"10.177.170.1:20123\"",
-            "peer = [{ uri = \"tcp://node.example.com:11010\" }, { uri = \"udp://[2001:db8::1]:11010\" }]")) assertTrue(line, line in lines)
+            "peer = [{ uri = \"tcp://node.example.com\" }, { uri = \"udp://node.example.com\" }, { uri = \"udp://[2001:db8::1]:11010\" }]")) assertTrue(line, line in lines)
     }
 
     /** The computer and the phones of the EasyTier app are in 10.177.170.0/24. */
@@ -50,7 +50,7 @@ class PairingTest {
         refused("a-secret-made-up-for-this-test", "")
         // Nothing gets out of its place in the configuration.
         refused("a-secret-made-up-for-this-test", "a-secret-made-up\\\"\\n[flags]")
-        refused("tcp://node.example.com:11010", "tcp://node:1\\\" }]\\nlisteners = [\\\"tcp://0.0.0.0:1")
+        refused("node.example.com", "tcp://node:1\\\" }]\\nlisteners = [\\\"tcp://0.0.0.0:1")
         refused("0123456789ab\"", "../../0123ab\"")
     }
 

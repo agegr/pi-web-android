@@ -3,9 +3,11 @@ package io.github.agegr.piweb
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import com.easytier.jni.EasyTierJNI
 import org.json.JSONException
@@ -32,10 +34,11 @@ class App : Application() {
 
 /**
  * A computer, as the code on its setup page says: phoneCode() in pi-web's
- * packaging/phone-access/network.mjs. `text` is that without the login code.
+ * packaging/phone-access/network.mjs. `text` is that without the login code,
+ * and with what the computer has said since (`updated`).
  * `gate` is the computer's port for this app, and `pin` its key (Gate.kt).
  */
-class Pairing private constructor(val text: String, val id: String, val name: String, val port: Int, val pin: String, login: String?, private val gate: Int, private val network: String) {
+class Pairing private constructor(val text: String, val id: String, val name: String, val port: Int, val pin: String, login: String?, private val gate: Int, private val network: String, private val flags: String) {
     /** The code's one-time login, gone once the computer has taken or refused it. */
     @Volatile var login = login
     val origin get() = "http://127.0.0.1:$port"
@@ -43,10 +46,26 @@ class Pairing private constructor(val text: String, val id: String, val name: St
     /**
      * EasyTier's configuration, with the computer's gate at this phone's
      * 127.0.0.1:`forward`. The address in the network is one of 65,000, picked
-     * here, which is faster than having EasyTier find a free one.
+     * here, which is faster than having EasyTier find a free one. `plain` is
+     * without the computer's flags.
      */
-    fun config(instance: String, forward: Int, address: String = "10.177.${Random.nextInt(170)}.${Random.nextInt(1, 255)}") =
-        "instance_name = \"$instance\"\nipv4 = \"$address/16\"\n$network\n\n[[port_forward]]\nproto = \"tcp\"\nbind_addr = \"127.0.0.1:$forward\"\ndst_addr = \"$COMPUTER:$gate\"\n"
+    fun config(instance: String, forward: Int, address: String = newAddress(), plain: Boolean = false) =
+        "instance_name = \"$instance\"\nipv4 = \"$address/16\"\n$network\n\n[[port_forward]]\nproto = \"tcp\"\nbind_addr = \"127.0.0.1:$forward\"\ndst_addr = \"$COMPUTER:$gate\"\n" +
+            "\n[flags]\nno_tun = true\n${if (plain) FLAGS else flags}\n"
+
+    /** Whether a connection made for the other still leads to this computer. */
+    fun sameWay(other: Pairing) = id == other.id && port == other.port && pin == other.pin && gate == other.gate && identity == other.identity
+    private val identity = network.substringAfter("[network_identity]")
+
+    /**
+     * With what the computer says now, for the next connection: phoneSettings() in the same file.
+     * Null when that is nothing new, or nothing this app can use.
+     */
+    fun updated(settings: String): Pairing? = try {
+        val (new, old) = JSONObject(settings) to JSONObject(text)
+        for (key in listOf("name", "nodes", "flags")) if (new.has(key)) old.put(key, new.get(key))
+        parse(old.toString())?.takeIf { it.name != name || it.network != network || it.flags != flags }
+    } catch (_: JSONException) { null }
 
     companion object {
         /** The code's version that this app reads: it goes up with a code that apps before could not use. */
@@ -64,16 +83,35 @@ class Pairing private constructor(val text: String, val id: String, val name: St
             code.remove("login")
             val nodes = code.getJSONArray("nodes").let { list -> List(list.length(), list::getString) }
             require(nodes.isNotEmpty() && nodes.all { Regex("([a-z]+://)?[a-z0-9.:\\[\\]-]+").matches(it) }) { "nodes" }
+            val flags = code.optJSONObject("flags")?.let(::flags) ?: FLAGS
             Pairing(code.toString(), code.match("id", "[0-9a-f]{12}"), code.match("name", ".{1,80}"), code.port("port"), code.match("pin", "[\\w-]{22}"), login,
-                code.port("gate"), config(code.match("network", "[\\w-]{1,64}"), code.match("key", "[\\w-]{16,64}"), nodes))
+                code.port("gate"), config(code.match("network", "[\\w-]{1,64}"), code.match("key", "[\\w-]{16,64}"), nodes), flags)
         } catch (_: JSONException) { null } catch (_: IllegalArgumentException) { null }
 
         /**
-         * No network interface, and nothing open to others. Over QUIC, since
-         * EasyTier's own TCP has 16 KB on the way at most: about 1 Mbit/s for a
-         * connection at 110 ms. The computer's side takes it as it is. A node
-         * without a scheme takes both TCP and UDP: EasyTier keeps the two and uses
-         * the one that answers sooner.
+         * Until the computer says others. Over QUIC, since EasyTier's own TCP has
+         * 16 KB on the way at most: about 1 Mbit/s for a connection at 110 ms. The
+         * computer's side takes it as it is.
+         */
+        private const val FLAGS = "enable_quic_proxy = true"
+        /** No network interface and nothing unencrypted, whatever the computer says. */
+        private val OWN_FLAGS = setOf("no_tun", "enable_encryption")
+
+        /** The computer's flags, as lines of EasyTier's configuration. */
+        private fun flags(given: JSONObject) = given.keys().asSequence().filter { it !in OWN_FLAGS }.sorted().joinToString("\n") { name ->
+            require(Regex("[a-z][a-z0-9_]{0,63}").matches(name)) { "flags" }
+            "$name = " + when (val value = given.get(name)) {
+                is Boolean, is Int, is Long -> "$value"
+                is String -> "\"$value\"".also { require(Regex("[\\w .:/*-]{0,200}").matches(value)) { name } }
+                else -> throw IllegalArgumentException(name)
+            }
+        }
+
+        fun newAddress() = "10.177.${Random.nextInt(170)}.${Random.nextInt(1, 255)}"
+
+        /**
+         * No network interface, and nothing open to others. A node without a scheme takes
+         * both TCP and UDP: EasyTier keeps the two and uses the one that answers sooner.
          */
         private fun config(network: String, key: String, nodes: List<String>) = """
             hostname = "phone"
@@ -86,10 +124,6 @@ class Pairing private constructor(val text: String, val id: String, val name: St
             [network_identity]
             network_name = "$network"
             network_secret = "$key"
-
-            [flags]
-            no_tun = true
-            enable_quic_proxy = true
         """.trimIndent()
 
         /** COMPUTER_ADDRESS in the same file. */
@@ -133,18 +167,31 @@ private fun route(info: JSONObject?): JSONObject? {
 /** One EasyTier of its own, to one computer. */
 private class Link(val pairing: Pairing) {
     private val name = "pi-web-${count.incrementAndGet()}"
+    /** This phone's in the network. */
+    val address = Pairing.newAddress()
     val line: Line
 
     init {
         val forward = freePort()
         line = Line(forward, pairing.pin)
-        EasyTierJNI.runNetworkInstance(pairing.config(name, forward))
+        try {
+            EasyTierJNI.runNetworkInstance(pairing.config(name, forward, address))
+        } catch (error: RuntimeException) {
+            // A computer newer than this app may name a flag that its EasyTier has not.
+            Log.w(TAG, "without the computer's flags", error)
+            EasyTierJNI.runNetworkInstance(pairing.config(name, forward, address, plain = true))
+        }
     }
 
     /** EasyTier takes 3 s for this, which nobody waits for. */
     fun end() = pool.execute {
         try { EasyTierJNI.deleteNetworkInstance(name) } catch (error: RuntimeException) { Log.w(TAG, "$name did not end", error) }
     }
+
+    /** The computer's EasyTier: another after a restart, as with each change of its settings. */
+    fun peer() = route(info())?.optLong("peer_id")
+    /** The one that was asked for them. */
+    @Volatile var asked: Long? = null
 
     /** How far it has come. */
     fun step() = Step.of(info())
@@ -228,7 +275,8 @@ object Tunnel {
                 stale = false
                 end { true }
             }
-            end { it.pairing.id == pairing.id && (fresh || it.pairing.text != pairing.text) }
+            // One that works stays, also when the computer has named other nodes since.
+            end { it.pairing.id == pairing.id && (fresh || !it.pairing.sameWay(pairing)) }
             val old = links.find { it.pairing.id == pairing.id }
 
             // All of them try; the first that answers stays.
@@ -298,8 +346,40 @@ object Tunnel {
                 pairing.login?.let { signIn(pairing, it, winner.line) }
             }
             if (current()) done(problem)
+            if (winner != null) pool.execute { ask(winner, pairing, mine) }
         }
     }
+
+    /**
+     * Tells the computer which phone this is and keeps what it says of itself, if that is
+     * new. A computer before that existed has no answer, and nothing here is fatal.
+     */
+    private fun ask(link: Link, pairing: Pairing, mine: Int) {
+        val peer = link.peer()
+        if (peer != null && peer == link.asked) return
+        val settings = try {
+            link.line.post("settings", JSONObject().put("address", link.address).put("name", phoneName())) { if (responseCode == 200) inputStream.bufferedReader().readText() else null }
+        } catch (error: IOException) {
+            Log.w(TAG, "settings", error)
+            return
+        }
+        val updated = settings?.let(pairing::updated)
+        if (updated == null) {
+            link.asked = peer
+            return
+        }
+        // Between two connections, never under one that is being made: that one asks again.
+        main.post {
+            if (mine != request.get() || Computers.all.none { it === pairing }) return@post
+            Log.i(TAG, "new settings from the computer")
+            updated.login = pairing.login
+            Computers.update(updated)
+            link.asked = peer
+        }
+    }
+
+    /** As its owner knows it. Only the computer is told, not the nodes. */
+    private fun phoneName() = (Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL).trim().take(40)
 
     /** The page's port leads to this one from now on. */
     private fun show(link: Link) {
@@ -328,6 +408,8 @@ object Tunnel {
         pool.execute {
             val alive = link != null && link.pairing.id == pairing.id && (link.line.answers(pairing.port, 5_000) || link.line.answers(pairing.port, 5_000))
             if (mine == request.get()) done(alive)
+            // EasyTier finds a computer that restarted by itself, often before anyone looks.
+            if (alive && link != null) ask(link, pairing, mine)
         }
     }
 
@@ -355,12 +437,7 @@ object Tunnel {
     /** Trades the code for a session. Without one the page asks for the password, so nothing here is fatal. */
     private fun signIn(pairing: Pairing, login: String, line: Line) {
         try {
-            line.connection().run {
-                connectTimeout = 8_000
-                readTimeout = 8_000
-                requestMethod = "POST"
-                doOutput = true
-                outputStream.use { it.write(JSONObject().put("code", login).toString().toByteArray()) }
+            line.post("", JSONObject().put("code", login)) {
                 Log.i(TAG, "sign-in answered $responseCode")
                 if (responseCode in listOf(200, 401)) pairing.login = null
                 if (responseCode != 200) return

@@ -38,6 +38,12 @@ object Computers {
 
     fun use(computer: Pairing) = save(all.with(computer), computer.id)
 
+    /** The same computer, with what it says of itself now. */
+    fun update(computer: Pairing) = save(all.with(computer), used)
+
+    /** What is known of it now, for whoever kept it from before. */
+    fun latest(computer: Pairing) = all.find { it.id == computer.id } ?: computer
+
     fun remove(computer: Pairing) {
         save(all.filter { it.id != computer.id }, used)
         Pictures.remove(computer.id)

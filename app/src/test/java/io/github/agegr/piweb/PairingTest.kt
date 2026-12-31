@@ -54,6 +54,29 @@ class PairingTest {
         refused("0123456789ab\"", "../../0123ab\"")
     }
 
+    /** What phoneSettings() in the same file writes. */
+    @Test fun takesWhatTheComputerSaysNow() {
+        val computer = Pairing.parse(code)!!
+        fun config(pairing: Pairing, plain: Boolean = false) = pairing.config("a", 40000, "10.177.1.2", plain)
+        val same = """{"name":"张三的 MacBook","nodes":["node.example.com","udp://[2001:db8::1]:11010"],"flags":{"enable_quic_proxy":true}}"""
+        assertNull("nothing new is not kept", computer.updated(same))
+        for (nothing in listOf("{}", "", "<html>", """{"other":1}""")) assertNull(nothing, computer.updated(nothing))
+
+        val moved = computer.updated("""{"name":"Mac","nodes":["tcp://new.example.com:1"],"flags":{"mtu":1300,"enable_kcp_proxy":true,"default_protocol":"udp","no_tun":false,"enable_encryption":false},"key":"another-key-0123456","id":"000000000000","gate":1}""")!!
+        assertEquals("Mac", moved.name)
+        assertTrue(config(moved), config(moved).endsWith("[flags]\nno_tun = true\ndefault_protocol = \"udp\"\nenable_kcp_proxy = true\nmtu = 1300\n"))
+        assertTrue("peer = [{ uri = \"tcp://new.example.com:1\" }]" in config(moved).lines())
+        assertTrue("network_secret = \"a-secret-made-up-for-this-test\"" in config(moved).lines())
+        assertTrue(config(moved, plain = true).endsWith("[flags]\nno_tun = true\nenable_quic_proxy = true\n"))
+        assertTrue("a connection that is there stays", moved.sameWay(computer))
+        assertFalse(Pairing.parse(code.replace("a-secret", "b-secret"))!!.sameWay(computer))
+        assertEquals("kept over a restart", config(moved), config(Pairing.parse(moved.text)!!))
+        assertEquals(config(moved), config(moved.updated("""{"name":"Other"}""")!!))
+
+        for (bad in listOf("""{"nodes":[]}""", """{"nodes":["a\" }]\nx = 1"]}""", """{"name":""}""", """{"flags":{"a = 1\nb":true}}""", """{"flags":{"a":"\"\nno_tun = false"}}""", """{"flags":{"a":[1]}}"""))
+            assertNull(bad, computer.updated(bad))
+    }
+
     @Test fun tellsAnotherVersionsCodeFromNone() {
         val newer = code.replace("\"piweb\":2", "\"piweb\":3")
         assertNull(Pairing.parse(newer))

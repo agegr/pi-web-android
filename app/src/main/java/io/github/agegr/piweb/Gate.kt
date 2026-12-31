@@ -2,6 +2,7 @@ package io.github.agegr.piweb
 
 import android.annotation.SuppressLint
 import android.util.Log
+import org.json.JSONObject
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -113,11 +114,20 @@ class Line(private val forward: Int, private val pin: String) {
         null
     }
 
-    /** To the computer's own answers, not Pi Web's: the sign-in. */
-    fun connection(): HttpsURLConnection = (URL("https://127.0.0.1:$forward/").openConnection() as HttpsURLConnection).apply {
+    /** To the computer's own answers, not Pi Web's: the sign-in and the settings. */
+    inline fun <T> post(path: String, body: JSONObject, answer: HttpsURLConnection.() -> T): T = connection(path).run {
+        outputStream.use { it.write(body.toString().toByteArray()) }
+        answer()
+    }
+
+    @PublishedApi internal fun connection(path: String) = (URL("https://127.0.0.1:$forward/$path").openConnection() as HttpsURLConnection).apply {
         sslSocketFactory = tls
         // The key says who it is; the name in the certificate says nothing.
         setHostnameVerifier { _, _ -> true }
+        connectTimeout = 8_000
+        readTimeout = 8_000
+        requestMethod = "POST"
+        doOutput = true
     }
 }
 

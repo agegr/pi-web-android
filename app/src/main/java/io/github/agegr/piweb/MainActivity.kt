@@ -204,7 +204,8 @@ class MainActivity : ComponentActivity() {
     }
 
     /** `again`: after a try that failed, so that a computer back on is found. */
-    private fun connect(pairing: Pairing, fresh: Boolean = false, again: Boolean = false) {
+    private fun connect(computer: Pairing, fresh: Boolean = false, again: Boolean = false) {
+        val pairing = Computers.latest(computer)
         val since = SystemClock.elapsedRealtime()
         root.removeCallbacks(watch)
         reach(Step.NODE)

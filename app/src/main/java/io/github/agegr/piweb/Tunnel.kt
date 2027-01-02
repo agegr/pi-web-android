@@ -49,9 +49,9 @@ class Pairing private constructor(val text: String, val id: String, val name: St
      * here, which is faster than having EasyTier find a free one. `plain` is
      * without the computer's flags.
      */
-    fun config(instance: String, forward: Int, address: String = newAddress(), plain: Boolean = false) =
+    fun config(instance: String, forward: Int, address: String = newAddress(), plain: Boolean = false, quic: Boolean = true) =
         "instance_name = \"$instance\"\nipv4 = \"$address/16\"\n$network\n\n[[port_forward]]\nproto = \"tcp\"\nbind_addr = \"127.0.0.1:$forward\"\ndst_addr = \"$COMPUTER:$gate\"\n" +
-            "\n[flags]\nno_tun = true\n${if (plain) FLAGS else flags}\n"
+            "\n[flags]\nno_tun = true\n${(if (plain) FLAGS else flags).let { if (quic) it else withoutQuic(it) }}\n"
 
     /** Whether a connection made for the other still leads to this computer. */
     fun sameWay(other: Pairing) = id == other.id && port == other.port && pin == other.pin && gate == other.gate && identity == other.identity
@@ -88,12 +88,14 @@ class Pairing private constructor(val text: String, val id: String, val name: St
                 code.port("gate"), config(code.match("network", "[\\w-]{1,64}"), code.match("key", "[\\w-]{16,64}"), nodes), flags)
         } catch (_: JSONException) { null } catch (_: IllegalArgumentException) { null }
 
+        private const val QUIC = "enable_quic_proxy"
         /**
          * Until the computer says others. Over QUIC, since EasyTier's own TCP has
          * 16 KB on the way at most: about 1 Mbit/s for a connection at 110 ms. The
          * computer's side takes it as it is.
          */
-        private const val FLAGS = "enable_quic_proxy = true"
+        private const val FLAGS = "$QUIC = true"
+        private fun withoutQuic(flags: String) = (flags.lines().filterNot { it.startsWith("$QUIC ") } + "$QUIC = false").joinToString("\n")
         /** No network interface and nothing unencrypted, whatever the computer says. */
         private val OWN_FLAGS = setOf("no_tun", "enable_encryption")
 
@@ -164,8 +166,8 @@ private fun route(info: JSONObject?): JSONObject? {
     return (0 until routes.length()).map(routes::getJSONObject).find { it.optJSONObject("ipv4_addr")?.optJSONObject("address")?.optLong("addr") == Pairing.COMPUTER_NUMBER }
 }
 
-/** One EasyTier of its own, to one computer. */
-private class Link(val pairing: Pairing) {
+/** One EasyTier of its own, to one computer. Without `quic` it is slow on a distant line (`FLAGS`). */
+private class Link(val pairing: Pairing, val quic: Boolean = true) {
     private val name = "pi-web-${count.incrementAndGet()}"
     /** This phone's in the network. */
     val address = Pairing.newAddress()
@@ -175,11 +177,11 @@ private class Link(val pairing: Pairing) {
         val forward = freePort()
         line = Line(forward, pairing.pin)
         try {
-            EasyTierJNI.runNetworkInstance(pairing.config(name, forward, address))
+            EasyTierJNI.runNetworkInstance(pairing.config(name, forward, address, quic = quic))
         } catch (error: RuntimeException) {
             // A computer newer than this app may name a flag that its EasyTier has not.
             Log.w(TAG, "without the computer's flags", error)
-            EasyTierJNI.runNetworkInstance(pairing.config(name, forward, address, plain = true))
+            EasyTierJNI.runNetworkInstance(pairing.config(name, forward, address, plain = true, quic = quic))
         }
     }
 
@@ -223,8 +225,16 @@ object Tunnel {
     private const val KEPT = 3
     /** What an earlier connection gets to answer before a new one starts too. */
     private const val HEAD_START = 400L
-    /** When a second new one starts: now and then the first gets nowhere. */
-    private const val SECOND = 3_000L
+    /**
+     * When a second new one starts, without QUIC. The computer's EasyTier (2.7.2) takes new QUIC
+     * connections one after the other: one whose phone went in the middle of the handshake, as
+     * when the network changes, holds up all others for 30 to 60 s.
+     */
+    private const val SECOND = 2_000L
+    /** How long the first one may take to get through after all. */
+    private const val LATE = 120_000L
+    /** What the page has under way over the slow one gets to end before that goes. */
+    private const val LEAVE = 30_000L
     private const val PATIENCE = 30_000L
 
     private lateinit var app: Application
@@ -277,7 +287,8 @@ object Tunnel {
             }
             // One that works stays, also when the computer has named other nodes since.
             end { it.pairing.id == pairing.id && (fresh || !it.pairing.sameWay(pairing)) }
-            val old = links.find { it.pairing.id == pairing.id }
+            // The last is the one in use; before it, one may still be on its way (`speedUp`).
+            val old = links.findLast { it.pairing.id == pairing.id }
 
             // All of them try; the first that answers stays.
             val tries = mutableListOf<Link>()
@@ -306,7 +317,7 @@ object Tunnel {
                 else if (new.size < 2 && ms() >= next) {
                     next = ms() + SECOND
                     try {
-                        enter(Link(pairing).also(links::add))
+                        enter(Link(pairing, quic = new.isEmpty()).also(links::add))
                     } catch (error: Exception) {
                         if (error !is RuntimeException && error !is IOException) throw error
                         Log.e(TAG, "the tunnel did not start", error)
@@ -327,26 +338,54 @@ object Tunnel {
                 }
             }
             over.set(true)
-            // Cancelled, the newest goes on connecting, for when the user comes back.
-            val stays = winner ?: if (problem == null) tries.lastOrNull() else null
+            // Cancelled, the newest fast one goes on connecting, for when the user comes back.
+            val stays = winner ?: if (problem == null) tries.findLast(Link::quic) else null
             if (winner != null) try {
                 show(winner)
             } catch (error: IOException) {
                 Log.e(TAG, "port ${pairing.port} is taken", error)
                 problem = Problem.NO_NODE
             }
-            end { it in tries && it !== stays }
+            // A slow one is for now: a fast one goes on trying, or starts, unless one does already.
+            val slow = winner?.takeIf { problem == null && !it.quic }
+            var fast = if (slow == null) null else tries.findLast(Link::quic)
+            end { it in tries && it !== stays && it !== fast }
+            if (slow != null && links.none { it.pairing.id == pairing.id && it.quic }) {
+                fast = runCatching { Link(pairing).also(links::add) }.onFailure { Log.w(TAG, "no second tunnel", it) }.getOrNull()
+                links.sortBy { it === slow }
+            }
             while (links.size > KEPT) end { it === links[0] }
             if (problem != null) {
                 Log.w(TAG, "$problem after ${ms()} ms")
                 // At once would look as if nothing was tried.
                 while (ms() < 3_000 && current()) Thread.sleep(50)
             } else if (winner != null) {
-                Log.i(TAG, "connected in ${ms()} ms, ${if (winner === old) "still" else "new ${tries.filter { it !== old }.indexOf(winner) + 1}"}; ${links.size} kept")
+                Log.i(TAG, "connected in ${ms()} ms, ${if (winner === old) "still" else if (winner.quic) "new" else "new, without QUIC"}; ${links.size} kept")
                 pairing.login?.let { signIn(pairing, it, winner.line) }
             }
             if (current()) done(problem)
             if (winner != null) pool.execute { ask(winner, pairing, mine) }
+            if (slow != null && fast != null) pool.execute { speedUp(slow, fast) }
+        }
+    }
+
+    /** The page goes over from the slow one to the fast one once that gets through. */
+    private fun speedUp(slow: Link, fast: Link) {
+        val start = SystemClock.elapsedRealtime()
+        fun ms() = SystemClock.elapsedRealtime() - start
+        var through = false
+        while (!through && active === slow && ms() < LATE) {
+            through = fast.line.answers(fast.pairing.port, 5_000)
+            if (!through) Thread.sleep(1_000)
+        }
+        worker.execute {
+            if (!through || active !== slow || fast !in links) return@execute end { it === fast && it !== active }
+            Log.i(TAG, "over QUIC after ${ms()} ms more")
+            show(fast, gently = true)
+            pool.execute {
+                Thread.sleep(LEAVE)
+                worker.execute { end { it === slow && it !== active } }
+            }
         }
     }
 
@@ -382,12 +421,12 @@ object Tunnel {
     private fun phoneName() = (Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL).trim().take(40)
 
     /** The page's port leads to this one from now on. */
-    private fun show(link: Link) {
+    private fun show(link: Link, gently: Boolean = false) {
         links.remove(link)
         links.add(link)
         val gate = gates.getOrPut(link.pairing.port) { Gate(link.pairing.port) }
-        for (other in gates.values - gate) other.line = null
-        gate.line = link.line
+        for (other in gates.values - gate) other.lead(null)
+        gate.lead(link.line, gently)
         active = link
     }
 
@@ -397,7 +436,7 @@ object Tunnel {
         ended.forEach(Link::end)
         if (active in ended) {
             active = null
-            gates.values.forEach { it.line = null }
+            gates.values.forEach { it.lead(null) }
         }
     }
 

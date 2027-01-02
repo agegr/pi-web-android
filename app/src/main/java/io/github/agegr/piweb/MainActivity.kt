@@ -73,6 +73,7 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
@@ -89,6 +90,8 @@ class MainActivity : ComponentActivity() {
     private var way: TextView? = null
     /** Beside the version: a newer one, if there is. */
     private var update: TextView? = null
+    /** Under the switch to stay connected: that no notification can show. */
+    private var silent: View? = null
     /** Where the current computer's page is in the list. */
     private var place: View? = null
     private var motion: ValueAnimator? = null
@@ -166,6 +169,8 @@ class MainActivity : ComponentActivity() {
         KeepService.stop(this)
         web?.let { Notices.away(it, false) }
         showWay.run()
+        // Perhaps back from the settings.
+        showSilent()
         if (listing) {
             Tunnel.cancel()
             root.removeCallbacks(watch)
@@ -320,8 +325,25 @@ class MainActivity : ComponentActivity() {
 
     // MARK: Pairing
 
-    private fun scan() = scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false)
-        .setOrientationLocked(false).setCaptureActivity(ScanActivity::class.java).setPrompt(getString(R.string.scan_prompt)))
+    /** Asks for the camera itself: without it, the scanner would speak of a broken one. */
+    private fun scan() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return camera.launch(Manifest.permission.CAMERA)
+        scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false)
+            .setOrientationLocked(false).setCaptureActivity(ScanActivity::class.java).setPrompt(getString(R.string.scan_prompt)))
+    }
+
+    /** Refused twice, Android asks no more: only its settings help then. */
+    private val camera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { given ->
+        if (given) scan() else askForSettings(R.string.camera, R.string.camera_text)
+    }
+
+    private fun askForSettings(title: Int, text: Int) {
+        AlertDialog.Builder(this).setTitle(title).setMessage(text)
+            .setNegativeButton(R.string.later, null)
+            .setPositiveButton(R.string.open_settings) { _, _ ->
+                runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+            }.show()
+    }
 
     private fun pair(text: String) {
         val pairing = Pairing.parse(text) ?: return refuse(Pairing.version(text))
@@ -401,7 +423,18 @@ class MainActivity : ComponentActivity() {
             }
         }, WRAP_CONTENT, if (pair[0] === computers[0]) 24 else 16)
         add(scanButton(), dp(48), 22)
-        if (computers.isNotEmpty()) add(keepSwitch(), dp(48), 10)
+        if (computers.isNotEmpty()) {
+            add(keepSwitch(), dp(48), 10)
+            add(label(R.string.silent, 13f, R.color.accent).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = dp(48)
+                setPadding(dp(2), dp(4), dp(2), dp(4))
+                background = RippleDrawable(ripple, null, box(R.color.panel))
+                button { runCatching { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) } }
+                silent = this
+            }, WRAP_CONTENT, 0)
+            showSilent()
+        }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             isClickable = true
@@ -436,6 +469,10 @@ class MainActivity : ComponentActivity() {
         if (latest != null) update?.text = getString(R.string.update_to, latest)
     }
 
+    private fun showSilent() {
+        silent?.visibility = if (Computers.keep && !Notices.allowed(this)) View.VISIBLE else View.GONE
+    }
+
     private fun hideScreen(opening: Boolean = false) {
         // Gone already, perhaps still growing out of its card.
         val list = screen ?: return
@@ -451,6 +488,7 @@ class MainActivity : ComponentActivity() {
         progress = null
         way = null
         update = null
+        silent = null
         web?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         state = State.IDLE
         listing = false
@@ -494,13 +532,19 @@ class MainActivity : ComponentActivity() {
         isChecked = Computers.keep
         setOnCheckedChangeListener { _, on ->
             Computers.keep = on
-            if (!on) return@setOnCheckedChangeListener
+            if (!on) return@setOnCheckedChangeListener showSilent()
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-            else askForBattery()
+            else {
+                showSilent()
+                askForBattery()
+            }
         }
     }
 
-    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { askForBattery() }
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        showSilent()
+        askForBattery()
+    }
 
     /** Saving battery, Android cuts off an app whose screen has been off for a while, unless the user lets this one be. */
     @SuppressLint("BatteryLife")
@@ -517,11 +561,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun askForBackground() {
         if (!Computers.keep || Build.MANUFACTURER.equals("Google", ignoreCase = true)) return
-        AlertDialog.Builder(this).setTitle(R.string.background).setMessage(R.string.background_text)
-            .setNegativeButton(R.string.later, null)
-            .setPositiveButton(R.string.open_settings) { _, _ ->
-                runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
-            }.show()
+        askForSettings(R.string.background, R.string.background_text)
     }
 
     override fun onConfigurationChanged(config: Configuration) {
@@ -719,6 +759,7 @@ class MainActivity : ComponentActivity() {
             view.setBackgroundColor(Color.TRANSPARENT)
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                 WebViewCompat.addDocumentStartJavaScript(view, NO_SERVICE_WORKER, setOf(pairing.origin))
+            followTheme(view, pairing)
             Notices.attach(view, pairing)
             root.addView(view, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             view.loadUrl(pairing.origin + tap?.path.orEmpty())
@@ -737,6 +778,13 @@ class MainActivity : ComponentActivity() {
         hideScreen(opening = true)
         page.requestFocus()
         matchPage(page)
+    }
+
+    /** Another theme in Pi Web's settings, or at dusk: nothing else tells that the page has new colors. */
+    private fun followTheme(view: WebView, pairing: Pairing) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        WebViewCompat.addWebMessageListener(view, "piWebTheme", setOf(pairing.origin)) { _, _, _, main, _ -> if (main) matchPage(view) }
+        WebViewCompat.addDocumentStartJavaScript(view, THEME, setOf(pairing.origin))
     }
 
     private fun matchPage(view: WebView) = view.evaluateJavascript("getComputedStyle(document.body).backgroundColor") { value ->
@@ -812,25 +860,37 @@ class MainActivity : ComponentActivity() {
     private fun download(pairing: Pairing, url: String, agent: String, disposition: String?) {
         if (!url.startsWith("http://127.0.0.1:")) return Toast.makeText(this, R.string.save_failed, Toast.LENGTH_LONG).show()
         val cookie = Computers.cookies(pairing).getCookie(url)
+        // URLUtil.guessFileName() would turn notes.md into notes.bin.
+        val name = givenName(disposition) ?: Uri.parse(url).lastPathSegment ?: "download"
+        // A large one takes a while, and without a word it would be asked for again.
+        val toast = Toast.makeText(this, getString(R.string.saving, name), Toast.LENGTH_LONG).apply { show() }
         thread {
-            val name = runCatching {
+            var target: Uri? = null
+            val saved = runCatching {
                 val connection = URL(url).openConnection() as HttpURLConnection
                 connection.setRequestProperty("Cookie", cookie)
                 connection.setRequestProperty("User-Agent", agent)
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 60_000
                 check(connection.responseCode == 200)
-                // URLUtil.guessFileName() would turn notes.md into notes.bin.
-                val name = Regex("filename\\*=UTF-8''([^;]+)", RegexOption.IGNORE_CASE).find(disposition.orEmpty())?.let { Uri.decode(it.groupValues[1]) }
-                    ?: Uri.parse(url).lastPathSegment ?: "download"
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                     put(MediaStore.MediaColumns.MIME_TYPE, MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.').lowercase()) ?: "application/octet-stream")
                     put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    // Out of sight until it is whole.
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
-                val target = checkNotNull(contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
-                contentResolver.openOutputStream(target)!!.use { out -> connection.inputStream.use { it.copyTo(out) } }
-                name
-            }.onFailure { Log.w(TAG, "download", it) }.getOrNull()
-            runOnUiThread { Toast.makeText(this, name?.let { getString(R.string.saved, it) } ?: getString(R.string.save_failed), Toast.LENGTH_LONG).show() }
+                val file = checkNotNull(contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)).also { target = it }
+                contentResolver.openOutputStream(file)!!.use { out -> connection.inputStream.use { it.copyTo(out) } }
+                contentResolver.update(file, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            }.onFailure { error ->
+                Log.w(TAG, "download", error)
+                target?.let { runCatching { contentResolver.delete(it, null, null) } }
+            }.isSuccess
+            runOnUiThread {
+                toast.cancel()
+                Toast.makeText(this, if (saved) getString(R.string.saved, name) else getString(R.string.save_failed), Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -843,6 +903,10 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val WATCH_MS = 10_000L
+        /** Pi Web's theme is this attribute (applyPalette() in its hooks/useTheme.ts). */
+        private const val THEME = """
+            if (window === top) new MutationObserver(() => piWebTheme.postMessage("")).observe(document.documentElement, { attributeFilter: ["data-theme"] });
+        """
         /**
          * Pi Web's service worker fetches its page. In a profile of its own (Computers.kt), WebView
          * 159 at times leaves the session's cookie out of what a service worker fetches: the login page
@@ -863,4 +927,11 @@ class MainActivity : ComponentActivity() {
         const val NOTICE = "io.github.agegr.piweb.NOTICE"
         const val COMPUTER = "computer"
     }
+}
+
+/** The file's name in a Content-Disposition, which has one or both of two forms; the encoded one is the exact one. */
+fun givenName(disposition: String?): String? {
+    val text = disposition ?: return null
+    Regex("filename\\*=UTF-8''([^;]+)", RegexOption.IGNORE_CASE).find(text)?.let { return URLDecoder.decode(it.groupValues[1].trim().replace("+", "%2B"), "UTF-8") }
+    return Regex("filename=(?:\"([^\"]+)\"|([^;\\s]+))", RegexOption.IGNORE_CASE).find(text)?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }
 }

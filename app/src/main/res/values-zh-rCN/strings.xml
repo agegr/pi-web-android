@@ -3,6 +3,8 @@
     <string name="setup">在电脑的 Pi Web 中打开“设置 › 手机访问”，然后扫描二维码。</string>
     <string name="scan">扫描二维码</string>
     <string name="scan_prompt">扫描电脑上的二维码</string>
+    <string name="camera">需要相机权限</string>
+    <string name="camera_text">扫描二维码要用到相机。请在接下来的页面中打开“权限”，允许使用相机。</string>
     <string name="bad_code">这不是 Pi Web 的二维码。</string>
     <string name="old_app">请更新这个应用</string>
     <string name="old_app_text">这个二维码来自更新版本的 Pi Web。请先更新应用，再重新扫码。</string>
@@ -18,6 +20,7 @@
     <string name="no_computer">没有响应。请确认电脑已开机、Pi Web 正在运行，并在“设置 › 手机访问”中开启了手机远程访问。</string>
     <string name="stranger">有其他设备冒充这台电脑，已拒绝连接。请在电脑上生成新密钥，再重新扫码。</string>
     <string name="retry">重试</string>
+    <string name="saving">正在下载：%s</string>
     <string name="saved">已保存到“下载”：%s</string>
     <string name="save_failed">下载失败</string>
     <string name="reconnecting">连接已断开，正在重连…</string>
@@ -31,6 +34,7 @@
     <string name="remove_text">要再次连接，需要重新扫描它的二维码。</string>
     <string name="stop">停止</string>
     <string name="keep">后台保持连接并提醒</string>
+    <string name="silent">系统关闭了这个应用的通知，收不到提醒。点这里去设置中打开。</string>
     <string name="background">还需要一项设置</string>
     <string name="background_text">手机系统可能仍会停掉后台的应用，这样就收不到提醒。\n\n请在接下来的页面中找到“电池”或“耗电管理”，允许应用后台运行。如果有“自启动”开关，也请打开。</string>
     <string name="open_settings">去设置</string>

@@ -45,6 +45,11 @@ object Notices {
         WebViewCompat.addDocumentStartJavaScript(view, NOTIFICATION, origin)
     }
 
+    /** False when Android shows none, by the user's choice or, on some phones, from the start. */
+    fun allowed(context: Context) = context.getSystemService(NotificationManager::class.java).run {
+        areNotificationsEnabled() && getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
     private fun handle(context: Context, computer: Pairing, said: JSONObject) {
         val manager = context.getSystemService(NotificationManager::class.java)
         val tag = said.getString("tag")

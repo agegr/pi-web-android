@@ -3,6 +3,8 @@
     <string name="setup">Open Settings › Phone access in Pi Web on your computer, then scan the code.</string>
     <string name="scan">Scan Code</string>
     <string name="scan_prompt">Scan the code on your computer</string>
+    <string name="camera">Camera Needed</string>
+    <string name="camera_text">The app needs the camera to scan the code. On the next page, open Permissions and allow it.</string>
     <string name="bad_code">This is not a Pi Web code.</string>
     <string name="old_app">Update This App</string>
     <string name="old_app_text">This code is from a newer Pi Web. Update the app, then scan it again.</string>
@@ -18,6 +20,7 @@
     <string name="no_computer">No answer. Is it on, with Pi Web running and Settings › Phone access turned on?</string>
     <string name="stranger">Another device answered in its place, and was refused. Create a new key on the computer, then scan its code.</string>
     <string name="retry">Retry</string>
+    <string name="saving">Downloading: %s</string>
     <string name="saved">Saved to Downloads: %s</string>
     <string name="save_failed">The download failed</string>
     <string name="reconnecting">Connection lost. Reconnecting…</string>
@@ -31,6 +34,7 @@
     <string name="remove_text">To connect to it again, scan its code.</string>
     <string name="stop">Stop</string>
     <string name="keep">Stay Connected and Get Notified</string>
+    <string name="silent">Notifications are off for this app. Turn them on in Settings.</string>
     <string name="background">One More Setting</string>
     <string name="background_text">Your phone may still stop this app in the background, and notifications would not arrive.\n\nOn the next page, look under Battery and allow the app to run in the background. If there is an Auto-start or Auto-launch switch, turn it on too.</string>
     <string name="open_settings">Open Settings</string>

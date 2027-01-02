@@ -98,6 +98,15 @@ class PairingTest {
     }
 
     /** Shortened from what EasyTier 2.7.2 reports. */
+    @Test fun connectsWithoutQuicToo() {
+        fun flags(code: String, quic: Boolean) = Pairing.parse(code)!!.config("a", 40000, quic = quic).substringAfter("[flags]").trim().lines()
+        assertEquals(listOf("no_tun = true", "enable_quic_proxy = true"), flags(code, quic = true))
+        assertEquals(listOf("no_tun = true", "enable_quic_proxy = false"), flags(code, quic = false))
+        // The computer's own stay, each once.
+        val own = JSONObject(code).put("flags", JSONObject().put("enable_quic_proxy", true).put("mtu", 1300)).toString()
+        assertEquals(listOf("no_tun = true", "mtu = 1300", "enable_quic_proxy = false"), flags(own, quic = false))
+    }
+
     @Test fun knowsHowFarAConnectionHasCome() {
         val events = """"events":["{\"event\":{\"PeerConnAdded\":{\"conn_id\":\"1\"}}}"]"""
         val node = """{"peer_id":1,"cost":1,"hostname":"PublicServer"}"""

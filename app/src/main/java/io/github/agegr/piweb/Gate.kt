@@ -139,13 +139,17 @@ class Gate(port: Int) {
     private val open: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
     private val server = ServerSocket()
 
-    /** Another one ends what the page has open over the old: it asks again at once. */
-    @Volatile var line: Line? = null
-        set(next) {
-            if (next === field) return
-            field = next
-            close(*open.toTypedArray())
-        }
+    @Volatile private var line: Line? = null
+
+    /**
+     * Another one ends what the page has open over the old: it asks again at once.
+     * Not when the old one still works (`gently`): only what comes from now on takes the new one.
+     */
+    fun lead(next: Line?, gently: Boolean = false) {
+        if (next === line) return
+        line = next
+        if (!gently) close(*open.toTypedArray())
+    }
 
     init {
         try {
@@ -164,16 +168,17 @@ class Gate(port: Int) {
 
     private fun carry(page: Socket) {
         var computer: Socket? = null
+        // Before it asks for the line: whoever changes that closes what is open.
+        open += page
         val line = line ?: return close(page)
         try {
-            open += page
             page.tcpNoDelay = true
             val secure = line.open(HANDSHAKE_MS) { computer = it; open += it }
             secure.soTimeout = 0
             open -= computer!!
             computer = secure
             open += secure
-            if (line !== this.line) return
+            if (page.isClosed) return
             pool.execute {
                 copy(page, secure)
                 close(page, secure)

@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">Pi Web</string>
-    <string name="setup">在电脑的 Pi Web 菜单中选择“连接手机…”，然后扫描二维码。</string>
+    <string name="setup">在电脑的 Pi Web 中打开“设置 › 手机访问”，然后扫描二维码。</string>
     <string name="scan">扫描二维码</string>
     <string name="scan_prompt">扫描电脑上的二维码</string>
     <string name="bad_code">这不是 Pi Web 的二维码。</string>
@@ -15,7 +15,7 @@
     <string name="step_answer">已找到电脑，正在重连…</string>
     <string name="step_page">正在打开 Pi Web…</string>
     <string name="no_node">无法连接网络或节点。</string>
-    <string name="no_computer">没有响应。请确认电脑已开机，并在 Pi Web 菜单中开启了“手机远程访问”。</string>
+    <string name="no_computer">没有响应。请确认电脑已开机、Pi Web 正在运行，并在“设置 › 手机访问”中开启了手机远程访问。</string>
     <string name="stranger">有其他设备冒充这台电脑，已拒绝连接。请在电脑上生成新密钥，再重新扫码。</string>
     <string name="retry">重试</string>
     <string name="saved">已保存到“下载”：%s</string>

@@ -6,11 +6,11 @@
 
 **[下载 APK](https://github.com/agegr/pi-web-android/releases/latest/download/pi-web-android.apk)**
 
-> **早期版本。** 需要带有**手机远程访问**的最新 Pi Web 桌面版（[agegr/pi-web#2361](https://github.com/agegr/pi-web/pull/2361)）。
+> **早期版本。** 以下步骤需要电脑上的 Pi Web 比 0.27.0 更新：桌面版，或者 macOS、Windows、Linux 上的 npm 版。
 
 ## 使用
 
-1. 在 Mac 或 Windows 电脑上，打开 Pi Web 的菜单，选择**连接手机…**。
+1. 在电脑的 Pi Web 中打开**设置 › 手机访问**并开启，二维码在**连接手机**里。
 2. 在这个应用里选择**扫描二维码**。
 
 应用会自动连接、登录并显示 Pi Web。界面来自电脑，所以平时只需要更新电脑上的 Pi Web。应用自己有新版本时，电脑列表上方会提示。

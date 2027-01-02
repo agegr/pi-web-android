@@ -6,11 +6,11 @@ Opens [Pi Web](https://github.com/agegr/pi-web) at home from an Android phone, o
 
 **[Download the APK](https://github.com/agegr/pi-web-android/releases/latest/download/pi-web-android.apk)**
 
-> **Early version.** It needs the newest desktop app of Pi Web with **Phone Access from Anywhere** ([agegr/pi-web#2361](https://github.com/agegr/pi-web/pull/2361)).
+> **Early version.** The steps below need a Pi Web newer than 0.27.0 on the computer: the desktop app, or the npm package on macOS, Windows or Linux.
 
 ## Use
 
-1. In Pi Web's menu on the Mac or Windows PC, choose **Connect a Phone…**.
+1. In Pi Web on the computer, open **Settings › Phone access** and turn it on. The code is under **Connect a phone**.
 2. In this app, choose **Scan Code**.
 
 The app connects, signs in and shows Pi Web. The pages come from the computer, so updating Pi Web there is usually enough. When the app itself has an update, the list of computers says so.
